@@ -44,7 +44,7 @@ jobs:
           fetch-depth: 0
 
       - name: Claude PR Review
-        uses: anthropics/claude-code-action@c84e279f859e2591391e95bd309286eb111c345f  # v1.0.284
+        uses: anthropics/claude-code-action@8691f69327002595490e21392d8cf8d0308763df  # v1.0.294
         with:
           anthropic_api_key: ${{ secrets.CC_API_KEY }}
           # No track_progress: the action rejects it for the 'labeled' event
