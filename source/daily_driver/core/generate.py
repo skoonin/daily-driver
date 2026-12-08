@@ -7,12 +7,11 @@ the stamp stale, ensuring the next invocation retries — idempotent by construc
 File ownership boundaries — the full package-managed set generate() writes:
   - .claude/commands/daily-driver/*.md and .claude/agents/daily-driver/*.md
     (SHA-256 manifest-guarded)
-  - .opencode/commands/daily-driver/*.md, the same commands for opencode
+  - .opencode/commands/daily-driver/*.md, the same command files for opencode
     (SHA-256 manifest-guarded)
   - .claude/settings.local.json (merged, not manifest-guarded: package keys
     refreshed, user-added top-level keys preserved)
   - the rendered contract root templates (ENTRIES, e.g. README.md) — manifest-guarded
-  - .claude/hooks/*.sh — manifest-guarded
 All other user files are sacred. Manifest-guarded files where the user changed the
 content (SHA-256 mismatch) are preserved unless force_overwrite=True.
 """
@@ -32,7 +31,7 @@ from daily_driver.core import version_stamp
 from daily_driver.core.contract import ENTRIES
 from daily_driver.core.locking import file_lock
 from daily_driver.core.logging import get_logger
-from daily_driver.core.prompt_file import opencode_command
+from daily_driver.core.prompt_file import command_file
 from daily_driver.core.templating import render_text
 from daily_driver.core.workspace import Workspace
 from daily_driver.plugins._base import PackageDataDir
@@ -49,7 +48,7 @@ _CORE_PACKAGE_DATA: tuple[PackageDataDir, ...] = (
 
 
 # opencode reads commands from .opencode/commands/, not .claude/commands/, so
-# each commands dir is also written there in opencode's format.
+# each commands dir is also written there.
 _OPENCODE_ROOT = ".opencode"
 _COMMANDS_DEST = "commands"
 
@@ -81,13 +80,9 @@ class GenerationResult:
     n_preserved: int
 
 
-def _atomic_write_text(dest: Path, content: str, *, mode: int | None = None) -> None:
+def _atomic_write_text(dest: Path, content: str) -> None:
     tmp = dest.with_suffix(dest.suffix + ".tmp")
     tmp.write_text(content, encoding="utf-8")
-    # Set mode on the temp file so content and permissions land in one atomic
-    # rename; a chmod after replace could fail and leave a wrong-mode file live.
-    if mode is not None:
-        tmp.chmod(mode)
     os.replace(tmp, dest)
 
 
@@ -99,13 +94,14 @@ def _render_package_md(
     state_dir: Path,
     force_overwrite: bool,
     config: object,
-    opencode: bool,
+    commands: bool,
 ) -> tuple[int, list[Path], list[str]]:
     """Render *.md files from pkg_traversable into dest_dir.
 
     Each file is a Jinja template (see core.templating) rendered against the
     workspace config, so plugin sections appear only when the plugin is on.
-    With opencode=True each file is written as an opencode command instead.
+    With commands=True each file is written as a command file
+    (core.prompt_file.command_file), the same for Claude Code and opencode.
     Returns (count_written, written_paths, skipped_names).
     Skips files where the user has made edits (detected via SHA-256 manifest)
     unless force_overwrite=True.
@@ -139,13 +135,12 @@ def _render_package_md(
             continue
 
         source = entry.read_text(encoding="utf-8")
-        if opencode:
-            content = opencode_command(
+        if commands:
+            content = command_file(
                 config, name=entry.name.removesuffix(".md"), text=source
             )
         else:
-            # Read by Claude Code only, so Claude-only lines stay in.
-            content = render_text(source, config, claude_code=True)
+            content = render_text(source, config)
         _atomic_write_text(dest_file, content)
         written.append(dest_file)
         count += 1
@@ -251,8 +246,9 @@ def generate(
             pkg_traversable = importlib.resources.files(
                 data_dir.source_package
             ).joinpath(dest_path.name)
-            resolved.append((pkg_traversable, claude_root / dest_path, False))
-            if dest_path.parts[0] == _COMMANDS_DEST:
+            commands = dest_path.parts[0] == _COMMANDS_DEST
+            resolved.append((pkg_traversable, claude_root / dest_path, commands))
+            if commands:
                 opencode_dir = workspace.root / _OPENCODE_ROOT / dest_path
                 resolved.append((pkg_traversable, opencode_dir, True))
 
@@ -284,7 +280,7 @@ def generate(
         n_copied = 0
         n_preserved = 0
         all_written: list[Path] = []
-        for pkg_traversable, dest_dir, opencode in resolved:
+        for pkg_traversable, dest_dir, commands in resolved:
             count, paths, skipped = _render_package_md(
                 pkg_traversable,
                 dest_dir,
@@ -292,7 +288,7 @@ def generate(
                 state_dir=workspace.state_dir,
                 force_overwrite=force_overwrite,
                 config=workspace.config,
-                opencode=opencode,
+                commands=commands,
             )
             n_copied += count
             n_preserved += len(skipped)
@@ -309,12 +305,6 @@ def generate(
             _manifest.record(workspace.state_dir, workspace.root, entry_paths)
 
         _render_settings(workspace)
-        hook_paths, hook_skipped = _copy_hooks(
-            workspace, force_overwrite=force_overwrite
-        )
-        n_preserved += len(hook_skipped)
-        if hook_paths:
-            _manifest.record(workspace.state_dir, workspace.root, hook_paths)
         _manifest.prune_missing(workspace.state_dir, workspace.root)
 
         # Stamp written last — crash before here = stamp stays stale = redo on next run.
@@ -429,102 +419,6 @@ def _render_contract_entries(
         _logger.info("Rendered %s -> %s", entry.src, rel)
 
     return written
-
-
-def _remove_stale_hooks(
-    dest_dir: Path,
-    pkg_names: set[str],
-    *,
-    workspace_root: Path,
-    state_dir: Path,
-) -> None:
-    """Remove managed *.sh files from dest_dir whose names are absent from pkg_names.
-
-    Mirrors _remove_stale_files for the hooks dest: only files NOT user-edited
-    (per the SHA-256 manifest) are reaped, so a hook the user customized survives
-    even after it is dropped from the package.
-    """
-    if not dest_dir.exists():
-        return
-
-    for existing in dest_dir.iterdir():
-        if not existing.name.endswith(".sh"):
-            continue
-        if existing.name not in pkg_names:
-            rel = str(existing.relative_to(workspace_root))
-            if not _manifest.is_user_edited(workspace_root, state_dir, rel):
-                existing.unlink()
-                _logger.debug("Removed stale package hook: %s", rel)
-
-
-def _copy_hooks(
-    workspace: Workspace, *, force_overwrite: bool
-) -> tuple[list[Path], list[str]]:
-    """Copy package-managed hook scripts into <workspace>/.claude/hooks/.
-
-    Mirrors _render_package_md's manifest contract: a hook the user has edited
-    (detected via SHA-256 manifest) is preserved unless force_overwrite=True.
-    Stale hooks absent from the package are reaped the same way as managed .md
-    files: force_overwrite wipes the dest for a clean slate, otherwise only
-    non-user-edited stale hooks are removed.
-
-    Returns (written_paths, skipped_rels): written paths so the caller records
-    their hashes, skipped rels so the caller folds them into n_preserved.
-    """
-    hooks_dest = workspace.root / ".claude" / "hooks"
-    hooks_pkg = importlib.resources.files("daily_driver.resources.templates").joinpath(
-        "hooks"
-    )
-
-    pkg_names = {
-        entry.name
-        for entry in hooks_pkg.iterdir()
-        if entry.name.endswith(".sh")
-        and "/" not in entry.name
-        and not entry.name.startswith(".")
-        and ".." not in entry.name
-    }
-
-    if force_overwrite:
-        _wipe_and_recreate(hooks_dest)
-    else:
-        hooks_dest.mkdir(parents=True, exist_ok=True)
-        _remove_stale_hooks(
-            hooks_dest,
-            pkg_names,
-            workspace_root=workspace.root,
-            state_dir=workspace.state_dir,
-        )
-
-    written: list[Path] = []
-    skipped: list[str] = []
-    for entry in hooks_pkg.iterdir():
-        if not entry.name.endswith(".sh"):
-            continue
-        # Guard against tampered package contents with traversal or hidden names.
-        if "/" in entry.name or entry.name.startswith(".") or ".." in entry.name:
-            _logger.warning(
-                "Skipping suspicious hook package-data entry: %r", entry.name
-            )
-            continue
-
-        dest = hooks_dest / entry.name
-        rel = str(dest.relative_to(workspace.root))
-
-        if not force_overwrite and _manifest.is_user_edited(
-            workspace.root, workspace.state_dir, rel
-        ):
-            _logger.warning(
-                "Preserving user-edited package-managed file: %s (use --reset to overwrite)",
-                rel,
-            )
-            skipped.append(rel)
-            continue
-
-        _atomic_write_text(dest, entry.read_text(encoding="utf-8"), mode=0o755)
-        written.append(dest)
-
-    return written, skipped
 
 
 def _render_settings(workspace: Workspace) -> None:

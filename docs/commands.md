@@ -96,7 +96,7 @@ Capitals are used where a lowercase letter is already taken on the same subparse
 
 Scaffolds a workspace. Idempotent: re-running on the same path fills any missing artifacts and exits 0 with a `Created: ... ; Skipped: ...` summary. Static files (`context.md`, `voice-profile.md`, `.gitignore`) are only written if missing; `--force` does not overwrite them.
 
-- Managed files — `.claude/commands/daily-driver/`, `.claude/agents/daily-driver/`, `.opencode/commands/daily-driver/`, and `.claude/hooks/` are generated on the first run, and again when the package version or the switched-on plugins change. Otherwise `init` reports `Generated: unchanged`. Without `--force`, regeneration follows the [`doctor --fix`](#doctor---fix----reset--j----json) rules.
+- Managed files — `.claude/commands/daily-driver/`, `.claude/agents/daily-driver/`, and `.opencode/commands/daily-driver/` are generated on the first run, and again when the package version or the switched-on plugins change. Otherwise `init` reports `Generated: unchanged`. Without `--force`, regeneration follows the [`doctor --fix`](#doctor---fix----reset--j----json) rules.
 - `--force` — overwrites `.dd-config.yaml` with a fresh default and rewrites the managed files. Your edits to shipped files and any file you added in the managed directories are lost. The previous config is kept as `.dd-config.yaml.bak` only while `init` runs, and is restored if `init` fails. Copy any settings you want to keep first.
 
 Job search is off unless you pass `--job-search`. The flag writes a `plugins.job_search` block with `enabled: true`, adds the job settings to `.dd-config.yaml`, the job sections to the prompts, README and `context.md`. With job search on, the summary ends with `Job search: on`. On an existing workspace without `--force`, `--job-search` leaves `.dd-config.yaml` alone and prints how to switch job search on by hand. `--force` without `--job-search` writes a config with job search off; if job search was on, the summary says so and how to switch it on again.
@@ -107,7 +107,7 @@ Runs contract + dependency checks. Every mode needs a workspace and exits 1 with
 
 - `Workspace drift` — a WARNING that shows when the managed files were generated for another package version or another set of switched-on plugins, or when a managed file is missing.
 - `ai:<provider>` — one row for each provider that runs a task, with the tasks it runs (plugin tasks read `job_search.fit_notes`). For a provider that is a program, `OK` means the program is on `PATH`. For an HTTP server, `OK` means the server answers and lists the configured model. A failure is a WARNING. A provider you define under `ai.providers` that runs no task gets a WARNING. Built-in providers that run no task get no row.
-- `--fix` — when `doctor` reports drift or a failed contract check, it re-renders the managed files you have not edited. That regeneration also deletes `.md` files you added to `.claude/commands/daily-driver/`, `.claude/agents/daily-driver/`, or `.opencode/commands/daily-driver/`, and `.sh` files you added to `.claude/hooks/`. Separately, it runs the repair that a check carries (for example installing the Playwright browser). It prints `Action:` lines, such as `regenerated 7 files (preserved 0 user-edited)`, then the table again.
+- `--fix` — when `doctor` reports drift or a failed contract check, it re-renders the managed files you have not edited. That regeneration also deletes `.md` files you added to `.claude/commands/daily-driver/`, `.claude/agents/daily-driver/`, or `.opencode/commands/daily-driver/`. Separately, it runs the repair that a check carries (for example installing the Playwright browser). It prints `Action:` lines, such as `regenerated 7 files (preserved 0 user-edited)`, then the table again.
 - `--reset` — rewrites every managed file, with or without drift, discarding your edits to shipped files and any file you added in the managed directories. It cannot be combined with `--fix`.
 - `-j` / `--json` — emits a `{schema, data}` envelope whose `data` carries the run `mode` (`check`/`fix`/`reset`), a `checks` list (`name`, `status`, `detail`, `fix_hint`), and the overall `exit_code` (the results table is suppressed).
 
@@ -202,7 +202,7 @@ daily-driver focus off
 
 The three launchers start an interactive session on the provider that runs the `interactive` task. The default provider is Claude Code (`claude`). To use another provider, see [`ai`](configuration.md#ai).
 
-With the default provider, each launcher runs `claude` with the `work-planner` agent, the workspace as `--add-dir`, and a timestamped session name. Each one starts a slash command:
+With the default provider, each launcher runs `claude` with the workspace as `--add-dir` and a timestamped session name. Each launcher starts a slash command. The command holds the instructions of the `work-planner` agent, then the steps of the session:
 
 | Command | Slash command |
 | --- | --- |
@@ -212,13 +212,12 @@ With the default provider, each launcher runs `claude` with the `work-planner` a
 
 `start` is an alias of `day-start`, and `end` is an alias of `day-end`.
 
-A provider whose `run` template has a `{prompt_file}` placeholder, such as opencode, gets the same instructions from a file: `.daily-driver/state/prompts/<command>.md`, for example `day-start.md`. Daily Driver writes the file before each launch. Steps that only Claude Code can do are left out of it.
+A provider whose `run` template has a `{prompt_file}` placeholder, such as opencode, gets the same instructions from a file: `.daily-driver/state/prompts/<command>.md`, for example `day-start.md`. Daily Driver writes the file before each launch.
 
 Shared flags:
 
 | Flag | What it does |
 | --- | --- |
-| `--agent NAME` | Agent to load. Default `work-planner`. Used by a provider whose template has `{agent}`. |
 | `--model NAME` | Model for this session. Any model name. Overrides the provider's `model`. Used by a provider whose template has `{model}`. |
 | `--session-name NAME` | Name of the session. Default: the command and the date. Used by a provider whose template has `{session_name}`. |
 
@@ -239,8 +238,8 @@ Each launcher saves the session ID and the provider name as the "most recent ses
 
 `resume` reopens the most recent session of the workspace through the `resume` template of the `interactive` provider. With Claude Code, that is `claude --resume <id>`. It uses the same saved session as a continuing `check-in`.
 
-- Use it when a `day-start`, `day-end`, or `check-in` tab is closed or lost. The configured model, agent, and workspace still apply.
-- It accepts `--agent`, `--model`, and `--session-name`. It does not accept `--launch`, because it is a manual command.
+- Use it when a `day-start`, `day-end`, or `check-in` tab is closed or lost. The configured model and workspace still apply.
+- It accepts `--model` and `--session-name`. It does not accept `--launch`, because it is a manual command.
 - With no saved session, it exits 1 with `no prior session to resume`. Run `day-start`, `day-end`, or `check-in` first.
 - When the provider of the saved session differs from the current `interactive` provider, it exits 1 and names both. Run `day-start` to begin a new session.
 - When the session can no longer be resumed, the provider reports it and `resume` exits with the provider's exit code. Claude Code reports `No conversation found with session ID`.

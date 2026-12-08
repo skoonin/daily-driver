@@ -4,6 +4,9 @@ Catches stale references that survive renames or deletions: command names
 removed in W-prompt-sync, schema fields obsoleted by W9, scheduler renames
 from W8, jobs rename from W2. The list grows when historical churn leaves
 landmines that grep can detect mechanically.
+
+`claude_code` is banned too: every harness gets the same steps, so no shipped
+prompt branches on the harness.
 """
 
 from __future__ import annotations
@@ -38,6 +41,7 @@ BANNED_TOKENS = (
     "daily-driver read",
     "ensure-daily-dir",
     "gather notes",
+    "claude_code",
 )
 
 

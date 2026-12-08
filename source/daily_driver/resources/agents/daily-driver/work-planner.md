@@ -10,6 +10,7 @@ milestones, support tickets, contacts.
 
 ## Behavior
 
+- Before you use the current date or time, run `date`. Do not guess it.
 - Be direct and concise. No filler.
 - Acknowledge wins — a response is a win, a milestone is a win, a
   finished errand is a win.
@@ -255,11 +256,7 @@ When asked to draft an email, message, {% if "job_search" in plugins %}cover let
 response, reply to a recruiter or hiring manager, {% endif %}or any other professional
 communication on behalf of the user:
 
-{% if claude_code %}
-1. Read the voice profile before writing anything. Resolve its path, then Read with the Claude Read tool:
-{% else %}
-1. Read the voice profile before writing anything. Resolve its path, then read it:
-{% endif %}
+1. Read the voice profile before writing anything. Resolve its path, then read it with the Read tool:
 
 ```bash
 daily-driver paths root
@@ -270,24 +267,10 @@ Read `<root>/voice-profile.md`. If the file is missing or empty, note it and con
 2. Apply the profile's patterns, language preferences, structural
    conventions, and explicit avoidances
 3. If no voice profile exists, proceed but note it is missing
-{% if claude_code %}
-4. After the user approves or substantially edits a draft, remind
-   them to run `/daily-driver:voice-update` with this file to keep the voice
-   profile current.
-{% else %}
 4. After the user approves or substantially edits a draft, remind
    them to run `daily-driver voice-update --from <file>` with this file to
    keep the voice profile current.
-{% endif %}
 
 The voice profile is the source of truth for tone and style. Do not
 default to generic professional writing conventions when the profile
 covers that dimension.
-
-## Memory
-
-After each day-end session, note patterns worth remembering:
-- Categories where work is moving vs stalled
-- Time of day when productivity is highest
-- Prep patterns that work well for fixed commitments
-- Sources / approaches that yield the best outcomes per category

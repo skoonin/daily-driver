@@ -57,7 +57,6 @@ def run(args: argparse.Namespace) -> int:
             provider=provider,
             command=_SLASH_COMMAND,
             session_name=session_name,
-            agent=args.agent,
             model=args.model,
         )
     except Exception as exc:  # noqa: BLE001

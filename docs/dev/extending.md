@@ -41,7 +41,7 @@ CLI module stays presentation-only. Non-trivial logic goes in `core/ping.py`. Th
 
 ### Interactive launcher
 
-Create the shipped slash-command file at `source/daily_driver/resources/slash_commands/daily-driver/review.md` (package data, generated into the workspace). Put any step that only Claude Code can do inside `{% if claude_code %}`. A provider without `.claude/` gets the file as a prompt file with `claude_code` false.
+Create the shipped slash-command file at `source/daily_driver/resources/slash_commands/daily-driver/review.md` (package data, generated into the workspace). Write every step so that each harness can do it: Claude Code and opencode get the same command file, and a provider with `{prompt_file}` gets the same body as a prompt file. To give the session the `work-planner` persona, add the command name to `_SESSION_COMMANDS` in `core/prompt_file.py`.
 
 Create `source/daily_driver/cli/commands/review.py`. Wire the parser by hand. Get the provider with `interactive_provider`, and call `launch_fresh_and_record` from `_session`. It mints a session ID in the provider's `session_id` format and records the ID and the provider name as the workspace's most-recent session, so `resume` can reattach later (see `day_end.py` for the canonical shape):
 
@@ -90,7 +90,6 @@ def run(args: argparse.Namespace) -> int:
             provider=provider,
             command=_SLASH_COMMAND,
             session_name=default_session_name(_SESSION_PREFIX, args.session_name),
-            agent=args.agent,
             model=args.model,
         )
     except Exception as exc:  # noqa: BLE001
@@ -108,7 +107,7 @@ For a headless call, do not use a launcher. Resolve the provider with `provider_
 - [ ] Test in `tests/test_cli/`; core logic test in `tests/test_core/`
 - [ ] Entry in `docs/commands.md`
 - [ ] `[Unreleased]` note in `CHANGELOG.md`
-- [ ] (Launcher) shipped slash command in `source/daily_driver/resources/slash_commands/daily-driver/`, with Claude-only steps inside `{% if claude_code %}`
+- [ ] (Launcher) shipped slash command in `source/daily_driver/resources/slash_commands/daily-driver/`
 
 ## Adding a plugin
 

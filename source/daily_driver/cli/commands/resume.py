@@ -3,7 +3,7 @@
 When a day-start / day-end / check-in tab is closed or lost, `resume` reattaches
 to the last session started here through the interactive provider's `resume`
 template — the same launcher path as the other commands, so the workspace's
-model, agent, and workspace access still apply. The most-recent session id is
+model and workspace access still apply. The most-recent session id is
 read from the workspace pointer that every launcher records.
 
 This is a manual recovery command: it takes no `--launch` scheduler mode. With
@@ -74,7 +74,6 @@ def run(args: argparse.Namespace) -> int:
             provider=provider,
             command=None,
             session_name=session_name,
-            agent=args.agent,
             model=args.model,
         )
     except Exception as exc:  # noqa: BLE001

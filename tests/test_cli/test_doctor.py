@@ -330,10 +330,13 @@ def test_doctor_detects_deleted_managed_file(
     ws = _init_workspace(tmp_path)
     _stamp_workspace(ws)
 
-    # A hook, not a command: the shipped command count equals MIN_COMMANDS, so
-    # deleting a command is a contract ERROR rather than drift.
-    victim = ws / ".claude" / "hooks" / "hook-current-time.sh"
-    assert victim.is_file(), "init should have materialized the hook"
+    # Every shipped file is also counted by a contract check, so deleting one
+    # is a contract ERROR rather than drift. Track an extra file and delete it.
+    from daily_driver.core import manifest
+
+    victim = ws / ".claude" / "commands" / "daily-driver" / "extra.md"
+    victim.write_text("extra\n", encoding="utf-8")
+    manifest.record(ws / ".daily-driver", ws, [victim])
     victim.unlink()
 
     rc = app(["--workspace", str(ws), "doctor"])

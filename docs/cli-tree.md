@@ -148,23 +148,19 @@ daily-driver/
 │   └── sync
 ├── day-start (alias: start)
 │   ├── --session-name NAME
-│   ├── --agent NAME (default: work-planner)
 │   ├── --model NAME
 │   └── --launch {terminal,notify}  (scheduler firing mode)
 ├── day-end (alias: end)
 │   ├── --session-name NAME
-│   ├── --agent NAME (default: work-planner)
 │   ├── --model NAME
 │   └── --launch {terminal,notify}  (scheduler firing mode)
 ├── check-in
 │   ├── --session-name NAME
-│   ├── --agent NAME (default: work-planner)
 │   ├── --model NAME
 │   ├── --no-resume
 │   └── --launch {terminal,notify}  (scheduler firing mode)
 ├── resume
 │   ├── --session-name NAME
-│   ├── --agent NAME (default: work-planner)
 │   └── --model NAME
 ├── summary
 │   ├── -r, --range SPEC (required)

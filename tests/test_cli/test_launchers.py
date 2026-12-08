@@ -88,7 +88,8 @@ def test_interactive_launcher_invokes_claude_with_slash_command(
     (argv,) = spawned
     assert argv[0] == "claude"
     assert argv[-3] == slash
-    assert _flag_value(argv, "--agent") == "work-planner"
+    # The command file carries the persona, so no agent is loaded.
+    assert "--agent" not in argv
     assert argv[-2:] == ["--add-dir", str(ws)]
     assert _flag_value(argv, "-n").startswith(f"{session_prefix}-")
 
@@ -116,7 +117,7 @@ def test_launcher_slash_prefix_matches_install_namespace() -> None:
     assert check_in._SLASH_COMMAND.startswith(expected_prefix)
 
 
-def test_day_start_overrides_agent_model_and_session(
+def test_day_start_overrides_model_and_session(
     tmp_path: Path, spawned: list[list[str]]
 ) -> None:
     from daily_driver.cli.cli import app
@@ -128,8 +129,6 @@ def test_day_start_overrides_agent_model_and_session(
             "--workspace",
             str(ws),
             "day-start",
-            "--agent",
-            "custom-agent",
             "--model",
             "opus",
             "--session-name",
@@ -139,7 +138,6 @@ def test_day_start_overrides_agent_model_and_session(
 
     assert rc == 0
     (argv,) = spawned
-    assert _flag_value(argv, "--agent") == "custom-agent"
     assert _flag_value(argv, "--model") == "opus"
     assert _flag_value(argv, "-n") == "my-session"
 
