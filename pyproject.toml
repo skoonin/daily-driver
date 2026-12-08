@@ -34,7 +34,7 @@ dependencies = [
     "python-jobspy>=1.2.0,<1.4",
     # Exact pin: each Playwright release needs its own browser download, so
     # the version moves only through a reviewed bump (then: doctor --fix).
-    "playwright==1.65.2",
+    "playwright==1.65.3",
     "requests>=2.31.0,<3",
     "beautifulsoup4>=4.12.2,<5",
 ]
