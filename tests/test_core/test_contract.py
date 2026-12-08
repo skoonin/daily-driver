@@ -171,7 +171,8 @@ def test_check_detects_missing_gitignore(tmp_path: Path) -> None:
 
 def _fake_workspace(root: Path):
     import logging
-    from dataclasses import dataclass
+    from dataclasses import dataclass, field
+    from types import SimpleNamespace
 
     from rich.console import Console
 
@@ -184,7 +185,9 @@ def _fake_workspace(root: Path):
         version: str
         logger: logging.Logger
         console: Console
-        config: object = None  # no plugins block, so every plugin is off
+        config: object = field(  # no plugins block, so every plugin is off
+            default_factory=lambda: SimpleNamespace(plan_style="schedule")
+        )
 
         @property
         def ephemeral_dir(self) -> Path:

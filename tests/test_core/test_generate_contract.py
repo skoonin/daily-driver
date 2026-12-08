@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 
 import yaml
 from rich.console import Console
@@ -27,7 +28,9 @@ class _FakeWorkspace:
     version: str
     logger: logging.Logger
     console: Console
-    config: object = None  # no plugins block, so every plugin is off
+    config: object = field(  # no plugins block, so every plugin is off
+        default_factory=lambda: SimpleNamespace(plan_style="schedule")
+    )
 
     @property
     def ephemeral_dir(self) -> Path:

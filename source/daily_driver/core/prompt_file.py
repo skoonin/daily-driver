@@ -15,11 +15,15 @@ from __future__ import annotations
 
 import importlib.resources
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import yaml
 
 from daily_driver.core.templating import render_text
 from daily_driver.core.workspace import Workspace
+
+if TYPE_CHECKING:
+    from daily_driver.core.config_models import Config
 
 # Shipped prompts live in a `daily-driver` folder inside each package; the
 # hyphen makes it a plain directory, reached with joinpath.
@@ -46,7 +50,7 @@ def _shipped(package: str, name: str) -> str | None:
     return source.read_text(encoding="utf-8") if source.is_file() else None
 
 
-def _command_body(config: object, *, name: str, text: str) -> str:
+def _command_body(config: Config, *, name: str, text: str) -> str:
     """The persona for a session command, then the instructions, rendered."""
     persona = _shipped(_AGENTS_PACKAGE, _PERSONA) if name in _SESSION_COMMANDS else None
     # Headings keep the instructions from reading as the persona's last section.
@@ -74,7 +78,7 @@ def write_prompt_file(workspace: Workspace, *, command: str) -> Path:
     return path
 
 
-def command_file(config: object, *, name: str, text: str) -> str:
+def command_file(config: Config, *, name: str, text: str) -> str:
     """A shipped command as a Claude Code or opencode command file.
 
     Both read `description` from the frontmatter and run the body as the

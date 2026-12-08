@@ -584,3 +584,39 @@ def test_check_ai_providers_warning_when_config_unparseable(tmp_path: Path) -> N
     assert result.status == "WARNING"
     assert result.name == "AI providers"
     assert "failed to load" in result.detail.lower()
+
+
+def test_switching_plan_style_is_drift_that_fix_clears(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The prompts depend on plan_style, so a switch is drift that rewrites them."""
+    import json
+
+    from daily_driver.cli.cli import app
+
+    def drift() -> str:
+        capsys.readouterr()
+        app(["--workspace", str(ws), "doctor", "--json"])
+        checks = json.loads(capsys.readouterr().out)["data"]["checks"]
+        return next(c["detail"] for c in checks if c["name"] == "Workspace drift")
+
+    ws = _init_workspace(tmp_path)
+    config = ws / ".dd-config.yaml"
+    text = config.read_text(encoding="utf-8")
+    assert "\nplan_style: schedule\n" in text
+    config.write_text(
+        text.replace("\nplan_style: schedule\n", "\nplan_style: priorities\n"),
+        encoding="utf-8",
+    )
+
+    before = drift()
+    app(["--workspace", str(ws), "doctor", "--fix"])
+    after = drift()
+
+    assert before.startswith("plan_style changed (schedule -> priorities)")
+    assert "is up to date" in after
+    claude = ws / ".claude" / "commands" / "daily-driver" / "day-start.md"
+    opencode = ws / ".opencode" / "commands" / "daily-driver" / "day-start.md"
+    assert "**Priorities**" in claude.read_text(encoding="utf-8")
+    assert claude.read_text(encoding="utf-8") == opencode.read_text(encoding="utf-8")

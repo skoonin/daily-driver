@@ -64,31 +64,43 @@ def test_is_not_drifted_when_version_matches(tmp_path: Path) -> None:
     assert version_stamp.is_drifted(state_dir, "1.0.0") is False
 
 
+def _config(job_search: object = None, plan_style: str = "schedule") -> object:
+    return SimpleNamespace(
+        plugins=SimpleNamespace(job_search=job_search), plan_style=plan_style
+    )
+
+
 def test_expected_is_bare_version_with_no_plugins_on() -> None:
-    config = SimpleNamespace(plugins=SimpleNamespace(job_search=None))
-    assert version_stamp.expected("1.0.0", config) == "1.0.0"
+    assert version_stamp.expected("1.0.0", _config()) == "1.0.0"
 
 
 def test_expected_names_the_plugins_on() -> None:
-    config = SimpleNamespace(plugins=SimpleNamespace(job_search=JobSearchPlugin()))
+    config = _config(JobSearchPlugin())
     assert version_stamp.expected("1.0.0", config) == "1.0.0+job_search"
 
 
 def test_expected_changes_when_a_plugin_is_switched_off() -> None:
-    on = SimpleNamespace(plugins=SimpleNamespace(job_search=JobSearchPlugin()))
-    off = SimpleNamespace(
-        plugins=SimpleNamespace(job_search=JobSearchPlugin(enabled=False))
-    )
+    on = _config(JobSearchPlugin())
+    off = _config(JobSearchPlugin(enabled=False))
     assert version_stamp.expected("1.0.0", on) != version_stamp.expected("1.0.0", off)
 
 
+def test_expected_names_a_plan_style_other_than_the_default() -> None:
+    config = _config(JobSearchPlugin(), plan_style="priorities")
+    assert (
+        version_stamp.expected("1.0.0", config)
+        == "1.0.0+job_search+plan_style=priorities"
+    )
+
+
 def test_split_inverts_expected() -> None:
-    on = SimpleNamespace(plugins=SimpleNamespace(job_search=JobSearchPlugin()))
+    on = _config(JobSearchPlugin(), plan_style="priorities")
     assert version_stamp.split(version_stamp.expected("1.0.0", on)) == (
         "1.0.0",
         ["job_search"],
+        "priorities",
     )
-    assert version_stamp.split("1.0.0") == ("1.0.0", [])
+    assert version_stamp.split("1.0.0") == ("1.0.0", [], "schedule")
 
 
 def test_write_overwrites_existing_stamp(tmp_path: Path) -> None:

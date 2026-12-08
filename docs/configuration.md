@@ -24,6 +24,7 @@ For the daily flow, see [usage.md](usage.md). The AI reads `context.md` when it 
 | [`calendar`](#calendar) | Copy of your plan time blocks into the macOS Calendar app |
 | [`focus`](#focus) | Default length of focus mode |
 | [`gather`](#gather) | Folders that hold your git projects |
+| [`plan_style`](#plan_style) | How `day-start` plans your day: a time-blocked schedule or an ordered list |
 | [`schedule`](#schedule) | Times of the day-start and day-end reminders |
 | [`scheduler`](#scheduler) | Times of check-in reminders |
 | [`tracker`](#tracker) | Your list: categories and statuses. Required. |
@@ -96,7 +97,7 @@ For every provider setting, templates, time limits, and checks, see [AI provider
 
 ## `calendar`
 
-When this is on, `day-start` copies the time blocks of your plan into the macOS Calendar app. A time block is a time range such as `09:00-10:30`. You can also run `daily-driver calendar sync` yourself. This works on macOS only.
+When this is on, `day-start` copies the time blocks of your plan into the macOS Calendar app. A time block is a time range such as `09:00-10:30`. With [`plan_style: priorities`](#plan_style), only appointments have time blocks. You can also run `daily-driver calendar sync` yourself. This works on macOS only.
 
 ```yaml
 calendar:
@@ -135,6 +136,21 @@ gather:
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `git.search_paths` | `[]` | Folders that hold your git projects. Use a full path or start with `~`. Daily Driver searches inside each folder, including subfolders. While the list is empty, it scans only the current folder. |
+
+## `plan_style`
+
+How `day-start` plans your day. It is one setting at the top level of `.dd-config.yaml`:
+
+```yaml
+plan_style: priorities
+```
+
+| Value | Plan |
+| --- | --- |
+| `schedule` (default) | A time-blocked plan that starts at the current time. Each item gets a time range such as `10:00-11:30`. |
+| `priorities` | An ordered table of items, with the reason for each position. Only real appointments get a time. The AI does not estimate how long an item takes. |
+
+`check-in` and the `work-planner` instructions follow the same style. After you change the setting, `daily-driver doctor` shows a `Workspace drift` warning. Run `daily-driver doctor --fix` to rewrite the commands. With `priorities`, `calendar sync` copies only your appointments.
 
 ## `schedule`
 

@@ -545,3 +545,13 @@ def test_plugin_enrichment_keeps_budget_and_timeout_knobs():
     m = EnrichmentConfig.model_validate({"enrich_timeout": 45, "max_enrich_fit": 10})
     assert m.enrich_timeout == 45
     assert m.max_enrich_fit == 10
+
+
+def test_plan_style_defaults_to_schedule_and_rejects_unknown_values():
+    tracker = TrackerConfig(
+        default_category="task", categories={"task": TrackerCategoryConfig()}
+    )
+    assert Config(tracker=tracker).plan_style == "schedule"
+    assert Config(tracker=tracker, plan_style="priorities").plan_style == "priorities"
+    with pytest.raises(ValidationError):
+        Config(tracker=tracker, plan_style="grid")
