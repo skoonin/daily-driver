@@ -23,7 +23,11 @@ Mid-day check-in session. Follow these steps in order.
 echo "current_time=$(date +%H:%M) current_date=$(date +%Y-%m-%d)"
 ```
 
+{% if plan_style == "priorities" %}
+Use `current_time` to see which fixed commitments have passed and what still fits before the next one. The plan is an ordered priority list, not a schedule.
+{% else %}
 Use `current_time` throughout this check-in to determine which plan blocks are past, current, and remaining.
+{% endif %}
 
 ## 1. Read Today's Plan
 
@@ -69,15 +73,25 @@ daily-driver tracker list
 
 Using the gathered data, present:
 
+{% if plan_style == "priorities" %}
+1. **Priority List Progress** — Walk the ordered list from the plan: what is done, what is in progress, and what is next. Show the fixed commitments still ahead today, using `current_time` from step 0
+{% else %}
 1. **Current Time vs Remaining Blocks** — Using `current_time` from step 0, show what was planned for this window, what blocks are done/past, and what remains today
+{% endif %}
 2. **Sessions + Commits Since Last Check-in** — AI sessions and git commits since the session start; use these together to infer what was actually worked on
 3. **Tracker Status** — Active entries, any responses received, follow-ups due{% if "job_search" in plugins %}; for `job` entries, active applications by stage{% endif +%}
 
 ## 5. Interactive Review
 
+{% if plan_style == "priorities" %}
+For each item from the top of the priority list down to the first one not started:
+- Ask: "What is the status of `<tracker-id> - <label>` task?" (planned / in-progress / done / blocked) — `<tracker-id>` is the `{category}-NNN` ID from the tracker (e.g. `task-012`, `errand-005`).
+- Do not ask how long an item took, and do not compare against time estimates.
+{% else %}
 For each planned item that was scheduled up to now:
 - Ask: "What is the status of `<tracker-id> - <label>` task?" (planned / in-progress / done / blocked) — `<tracker-id>` is the `{category}-NNN` ID from the tracker (e.g. `task-012`, `errand-005`).
 - If the user reports time spent, compare to the planned time block. If actual > planned * 2, flag as an overrun.
+{% endif %}
 - Note any context switches or unplanned work.
 
 ## 6. Follow-up Reminders
@@ -100,4 +114,8 @@ daily-driver tracker update <ID> --status <new-status> --note "<note>"
 
 Ask the user: "Do you want to adjust the remaining plan for today?"
 
+{% if plan_style == "priorities" %}
+If yes, help re-rank the remaining items based on what was learned in the check-in. Do not rewrite the plan file unless the user explicitly asks.
+{% else %}
 If yes, help reprioritize remaining blocks based on what was learned in the check-in. Do not rewrite the plan file unless the user explicitly asks.
+{% endif %}

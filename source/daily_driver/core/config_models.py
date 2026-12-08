@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -180,6 +180,9 @@ class Config(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     tracker: TrackerConfig
+    # How day-start shapes the plan: a time-blocked `schedule`, or an ordered
+    # list of `priorities` with times only on real appointments.
+    plan_style: Literal["schedule", "priorities"] = "schedule"
     scheduler: SchedulerConfig | None = None
     schedule: ScheduleConfig = ScheduleConfig()
     ai: AIConfig = AIConfig()

@@ -35,7 +35,7 @@ daily-driver doctor --reset     # overwrite all managed files, including your ed
 
 ## Workspace drift (WARNING, not ERROR)
 
-The managed files were generated for a different package version, or for a different set of plugins. A plugin switch reads `plugins changed (none -> job_search)`. Run `daily-driver doctor --fix`. After a plugin switch, also run `scheduler install` if you use the scheduler.
+The managed files were generated for a different package version, a different set of plugins, or a different `plan_style`. A plugin switch reads `plugins changed (none -> job_search)`, and a `plan_style` change reads `plan_style changed (schedule -> priorities)`. Run `daily-driver doctor --fix`. After a plugin switch, also run `scheduler install` if you use the scheduler.
 
 `doctor --fix` keeps your edits to shipped files. It deletes `.md` files you added to `.claude/commands/daily-driver/`, `.claude/agents/daily-driver/`, or `.opencode/commands/daily-driver/`. It also replaces the allow rules saved in `.claude/settings.local.json`. Keep your own commands in `.claude/commands/user/`. See [`.claude/` ownership](configuration.md#claude-ownership) for what `init` and `doctor` keep, overwrite, and delete.
 

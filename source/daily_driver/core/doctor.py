@@ -149,9 +149,9 @@ def _check_workspace_drift(workspace: Workspace) -> CheckResult:
         )
     if stamped != expected:
         if stamped is not None:
-            stamped_version, was = version_stamp.split(stamped)
-            if stamped_version == workspace.version:
-                now = version_stamp.split(expected)[1]
+            stamped_version, was, was_style = version_stamp.split(stamped)
+            _, now, now_style = version_stamp.split(expected)
+            if stamped_version == workspace.version and was != now:
                 return CheckResult(
                     name="Workspace drift",
                     status="WARNING",
@@ -164,6 +164,16 @@ def _check_workspace_drift(workspace: Workspace) -> CheckResult:
                         "Run: daily-driver doctor --fix, then daily-driver "
                         "scheduler install if you use the scheduler"
                     ),
+                )
+            if stamped_version == workspace.version:
+                return CheckResult(
+                    name="Workspace drift",
+                    status="WARNING",
+                    detail=(
+                        f"plan_style changed ({was_style} -> {now_style}): "
+                        "managed files need regeneration"
+                    ),
+                    fix_hint="Run: daily-driver doctor --fix",
                 )
         return CheckResult(
             name="Workspace drift",

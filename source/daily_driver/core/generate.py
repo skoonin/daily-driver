@@ -25,6 +25,7 @@ import os
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from daily_driver.core import manifest as _manifest
 from daily_driver.core import version_stamp
@@ -35,6 +36,9 @@ from daily_driver.core.prompt_file import command_file
 from daily_driver.core.templating import render_text
 from daily_driver.core.workspace import Workspace
 from daily_driver.plugins._base import PackageDataDir
+
+if TYPE_CHECKING:
+    from daily_driver.core.config_models import Config
 
 _logger = get_logger("generate")
 
@@ -93,7 +97,7 @@ def _render_package_md(
     workspace_root: Path,
     state_dir: Path,
     force_overwrite: bool,
-    config: object,
+    config: Config,
     commands: bool,
 ) -> tuple[int, list[Path], list[str]]:
     """Render *.md files from pkg_traversable into dest_dir.

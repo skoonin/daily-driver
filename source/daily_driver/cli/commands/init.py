@@ -13,12 +13,16 @@ import importlib.resources
 import sys
 import traceback
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from daily_driver.cli._common import add_global_flags
 from daily_driver.core.console import Console
 from daily_driver.core.workspace import Workspace, WorkspaceError
 from daily_driver.plugins import PLUGINS, switch_on_hint
 from daily_driver.plugins._base import Plugin
+
+if TYPE_CHECKING:
+    from daily_driver.core.config_models import Config
 
 
 def add_parser(
@@ -83,7 +87,7 @@ def _plugins_on_in(config_path: Path) -> tuple[Plugin, ...]:
     return enabled_plugins(config)
 
 
-def _seed_template(name: str, dest: Path, config: object) -> bool:
+def _seed_template(name: str, dest: Path, config: Config) -> bool:
     """Render a seed template to dest if absent. Returns True if created.
 
     Seeded files are the user's from then on, so they are rendered once with the

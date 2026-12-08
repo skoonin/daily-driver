@@ -4,7 +4,7 @@ import json
 import logging
 import multiprocessing
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -23,7 +23,9 @@ JOB_TEXT = re.compile(
 
 
 def _job_search_on() -> SimpleNamespace:
-    return SimpleNamespace(plugins=SimpleNamespace(job_search=JobSearchPlugin()))
+    return SimpleNamespace(
+        plugins=SimpleNamespace(job_search=JobSearchPlugin()), plan_style="schedule"
+    )
 
 
 # Minimal stand-in for Workspace — avoids the .dd-config.yaml discovery / config-loading
@@ -36,7 +38,9 @@ class _FakeWorkspace:
     version: str
     logger: logging.Logger
     console: Console
-    config: object = None  # no plugins block, so every plugin is off
+    config: object = field(  # no plugins block, so every plugin is off
+        default_factory=lambda: SimpleNamespace(plan_style="schedule")
+    )
 
     @property
     def ephemeral_dir(self) -> Path:

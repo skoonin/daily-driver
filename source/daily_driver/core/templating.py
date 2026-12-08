@@ -13,9 +13,12 @@ without importing generate, which imports Workspace.
 from __future__ import annotations
 
 from collections.abc import Collection
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from jinja2 import Environment, StrictUndefined
+
+if TYPE_CHECKING:
+    from daily_driver.core.config_models import Config
 
 # trim_blocks + lstrip_blocks: a `{% if %}` line leaves no blank line behind.
 # StrictUndefined: a typo in a shipped template fails loudly instead of
@@ -36,9 +39,11 @@ def render_for_plugins(
     return _ENV.from_string(template_text).render(plugins=set(plugins), **context)
 
 
-def render_text(template_text: str, config: object, **context: Any) -> str:
-    """Render a template for the plugins switched on in a workspace config."""
+def render_text(template_text: str, config: Config, **context: Any) -> str:
+    """Render a template for a workspace config: its plugins and its `plan_style`."""
     from daily_driver.plugins import enabled_plugins
 
     plugins = {plugin.name for plugin in enabled_plugins(config)}
-    return render_for_plugins(template_text, plugins, **context)
+    return render_for_plugins(
+        template_text, plugins, plan_style=config.plan_style, **context
+    )

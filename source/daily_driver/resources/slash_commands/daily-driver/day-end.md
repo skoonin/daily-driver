@@ -89,31 +89,7 @@ For status changes to tracker entries:
 daily-driver tracker update <ID> --status <new-status> --note "<note>"
 ```
 
-## 8. Plan Tomorrow
-
-Ask: **"Do you want to plan tomorrow now?"**
-
-If yes:
-1. Present the carry-forward list from step 6 as the starting point
-2. Ask what else needs to be on tomorrow's agenda (new tickets, meetings, deadlines)
-3. Ask which items should have time blocks (HH:MM-HH:MM format) vs float
-4. Collect estimated durations for unblocked items
-5. Build the tomorrow plan structure (same schema as today's plan)
-
-Resolve tomorrow's canonical plan path; the parent directory is created inline:
-
-```bash
-TOMORROW=$(date -v+1d +%Y-%m-%d)
-TOMORROW_PLAN=$(daily-driver paths daily-plan --date "$TOMORROW")
-mkdir -p "$(dirname "$TOMORROW_PLAN")"
-echo "$TOMORROW_PLAN"
-```
-
-Write tomorrow's plan to `$TOMORROW_PLAN` with YAML frontmatter — same schema as today's plan but with tomorrow's date. Pre-populate `carry_forward` items as `plan_items` with `status: planned`.
-
-If no: skip this step.
-
-## 9. Save Notes
+## 8. Save Notes
 
 After the user confirms, resolve today's canonical notes path; create the parent directory inline:
 
@@ -131,7 +107,9 @@ Write the notes to `$NOTES_PATH` with YAML frontmatter followed by the markdown 
 
 See the work-planner agent's "Plan File Frontmatter" and "Day-end Status Rules" sections for the exact schema.
 
-## 10. Learn
+Do not plan tomorrow in this session. `daily-driver day-start` builds tomorrow's plan from this `carry_forward` list, with fresh calendar and tracker data.
+
+## 9. Learn
 
 If you have a memory tool, save the non-obvious patterns from today with it. If you have no memory tool, skip this step.
 

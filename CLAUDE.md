@@ -86,7 +86,9 @@ Key conventions:
   checks, launchd jobs, and the plugin's CLI command all ask it. Shipped `.md`
   files and the config template are Jinja (`core/templating.py`) with
   `{% if "<name>" in plugins %}` blocks; the version stamp records the plugins
-  on, so switching one is drift that `doctor --fix` applies.
+  on, so switching one is drift that `doctor --fix` applies. The prompts also
+  branch on the top-level `plan_style` (`schedule` or `priorities`), which the
+  stamp records the same way.
 
 ## Testing
 
