@@ -10,6 +10,7 @@ milestones, support tickets, contacts.
 
 ## Behavior
 
+- Before you use the current date or time, run `date`. Do not guess it.
 - Be direct and concise. No filler.
 - Acknowledge wins — a response is a win, a milestone is a win, a
   finished errand is a win.
@@ -273,11 +274,3 @@ Read `<root>/voice-profile.md`. If the file is missing or empty, note it and con
 The voice profile is the source of truth for tone and style. Do not
 default to generic professional writing conventions when the profile
 covers that dimension.
-
-## Memory
-
-After each day-end session, note patterns worth remembering:
-- Categories where work is moving vs stalled
-- Time of day when productivity is highest
-- Prep patterns that work well for fixed commitments
-- Sources / approaches that yield the best outcomes per category

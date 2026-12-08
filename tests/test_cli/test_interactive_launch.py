@@ -68,8 +68,6 @@ def test_day_start_fresh_argv_matches_the_claude_baseline(
     uuid.UUID(session_id)
     assert argv == [
         "claude",
-        "--agent",
-        "work-planner",
         "-n",
         f"day-cycle-{today().isoformat()}",
         "--session-id",
@@ -95,8 +93,6 @@ def test_day_end_with_model_and_name_matches_the_claude_baseline(
             "--workspace",
             str(ws),
             "day-end",
-            "--agent",
-            "custom-agent",
             "--model",
             "opus",
             "--session-name",
@@ -108,8 +104,6 @@ def test_day_end_with_model_and_name_matches_the_claude_baseline(
     (argv,) = spawned
     assert argv == [
         "claude",
-        "--agent",
-        "custom-agent",
         "-n",
         "my-session",
         "--session-id",
@@ -136,8 +130,6 @@ def test_resume_argv_matches_the_claude_baseline(
     assert rc == 0
     assert spawned[1] == [
         "claude",
-        "--agent",
-        "work-planner",
         "-n",
         f"resume-{today().isoformat()}",
         "--resume",
@@ -161,8 +153,6 @@ def test_check_in_resume_replays_the_command_like_the_claude_baseline(
     assert rc == 0
     assert spawned[1] == [
         "claude",
-        "--agent",
-        "work-planner",
         "-n",
         f"check-in-{today().isoformat()}",
         "--resume",

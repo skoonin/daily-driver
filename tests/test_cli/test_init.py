@@ -69,14 +69,8 @@ def test_init_scaffolds_a_complete_workspace(
         (target / ".claude" / "settings.local.json").read_text(encoding="utf-8")
     )
     assert settings["metadata"]["daily_driver_version"] == daily_driver.__version__
-    hook = target / ".claude" / "hooks" / "hook-current-time.sh"
-    assert "additionalContext" in hook.read_text(encoding="utf-8")
-    user_prompt_hooks = settings.get("hooks", {}).get("UserPromptSubmit", [])
-    assert user_prompt_hooks, "UserPromptSubmit hook must be wired"
-    command = user_prompt_hooks[0]["hooks"][0]["command"]
-    assert "hook-current-time.sh" in command
-    # Workspace path is quoted so paths with spaces (e.g. iCloud Drive) work.
-    assert command.count('"') >= 2
+    assert settings["hooks"] == {}
+    assert not (target / ".claude" / "hooks").exists()
 
     summary = capsys.readouterr().err
     assert "Created" in summary

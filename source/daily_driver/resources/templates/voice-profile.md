@@ -2,7 +2,7 @@
 
 This file captures your writing style for emails, professional
 communications, and AI-assisted drafts. Add approved samples and annotations
-below. Use `/daily-driver:voice-update` to extract patterns from new samples.
+below. Run `daily-driver voice-update --from <file>` to extract patterns from new samples.
 
 ## Language patterns
 

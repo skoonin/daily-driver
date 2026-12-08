@@ -51,7 +51,7 @@ daily_driver/
     ├── slash_commands/daily-driver/  # shipped slash commands
     ├── agents/daily-driver/          # shipped agents
     ├── launchd/             # core plist Jinja templates (checkin.plist.j2)
-    └── templates/           # scaffold + settings Jinja templates + hooks/
+    └── templates/           # scaffold + settings Jinja templates
 ```
 
 ### Layer rules
@@ -61,7 +61,7 @@ daily_driver/
 - **`gathers/`** — typed readers returning pydantic models. No YAML, no printing.
 - **`plugins/`** — feature slices wired through the static `PLUGINS` registry (no runtime discovery). Each plugin owns its CLI, config, and optional scheduler / doctor / package-data under `plugins/<name>/`. `job_search` is the reference plugin; its scraper lives at `plugins/job_search/scraper/` — focused modules `comp.py`, `parsing.py`, `csv_io.py`, `enrichment/` (detail-page + LLM enrichers), `models.py`, `context.py` (`ScrapeContext` + pipeline exceptions), `rows.py` (location filter, dedup keys, the dict -> model lift), `sink.py` (`_JobSink`, the run's durable-record writer), `scrape_all.py` (source fan-out orchestration), `runner.py` (the `run`/`run_backfill` entry points, enrichment waves, and run summary), `discovery.py` (`jobs discover-boards`: sweeps the ATS slug universe and caches role-matching boards), `closure.py` (board-diff closure: a stored row absent from a full-enumeration board's successfully-fetched listing gets marked closed), `verify.py` (`jobs verify`: per-URL liveness checks for windowed sources that never re-show an old posting), `countries.py` (JobSpy-derived country tables and the Apple location resolver), `descriptions.py` (sidecar store for job-description text), `normalize_location.py` (country-first location normalization), `roles.py` (role matching and search terms), and `scraper/sources/<name>.py` (one file per source; `_http.py` and `_boards.py` hold shared helpers). `sources/__init__.py` registers each source in the `SCRAPERS` dict. Past the source-adapter boundary every job is one frozen `EnrichedJob`: adapters emit wire-format dicts, `rows._enriched_from_scraped` lifts each to an `EnrichedJob` once, and enrichers / CSV read-write / backfill all operate on that single representation through one `CANONICAL_HEADER` (derived from `EnrichedJob.CSV_COLUMN_TO_ATTR`). See "Plugins" below and [extending.md](extending.md).
 - **`integrations/`** — the single subprocess + external-service boundary. Every AI program or server call (`integrations/provider.py`), `pbcopy`, `launchctl`, `git`, `icalBuddy`, `opencode` (`integrations/opencode.py`, `list_sessions(query)`), and desktop-notification call goes through here. Wrappers raise domain exceptions (e.g. `provider` raises `AIInvocationError` / `AITimeoutError`; `git` raises `GitCommandError`) so callers handle typed failures instead of inspecting return codes. Tests monkeypatch one module instead of many.
-- **`resources/`** — package data only, bundled into the wheel and accessed via `importlib.resources`: `slash_commands/daily-driver/` and `agents/daily-driver/` (shipped `.md`, rendered into the workspace `.claude/` tree), `launchd/` (core plist templates), and `templates/` (scaffold + settings Jinja, plus `hooks/` and `providers.default.yaml`, the built-in AI providers). No importable logic.
+- **`resources/`** — package data only, bundled into the wheel and accessed via `importlib.resources`: `slash_commands/daily-driver/` and `agents/daily-driver/` (shipped `.md`, rendered into the workspace `.claude/` tree), `launchd/` (core plist templates), and `templates/` (scaffold + settings Jinja, plus `providers.default.yaml`, the built-in AI providers). No importable logic.
 
 ## Runtime flow
 
@@ -97,7 +97,7 @@ Rules:
 - **Templates.** Each element is a string or a group (nested list). A group is dropped when any placeholder in it has no value. The program substitutes into each argument and starts the command without a shell.
 - **Time limits.** `invoke` uses the explicit `timeout` argument, then the provider's `timeout`, then `MODE_TIMEOUTS` (text 180 s, agent 900 s).
 - **Sessions.** A provider with `session_id` gets a minted ID per interactive launch. The session pointer stores the ID and the provider name. `invoke` mints an ID per headless call and runs `cleanup` in a `finally` block.
-- **Claude Code files.** `core/generate.py` renders the `.claude/` files with `claude_code=True` for every workspace. The prompt file renders with `claude_code=False`, so steps that only Claude Code can do are left out. Shipped prompts use `{% if claude_code %}` for those steps.
+- **Same steps for every harness.** `core.prompt_file.command_file` writes each command for Claude Code and for opencode, and the prompt file holds the same body. day-start, day-end, and check-in carry the `work-planner` persona inline, so no harness has to load an agent. Shipped prompts do not branch on the harness; `tests/test_core/test_shipped_prompts.py` bans `claude_code` in them.
 - **Doctor.** `core/doctor.py` shows one `ai:<provider>` row for each provider in use, from `tasks_by_provider`. It warns on `unused_user_providers`. `provider_check` tests the program on `PATH`, or the HTTP server and its model list.
 - **Config.** `Config` runs `validate_routes` after load. Removed settings are listed in `_REMOVED_SETTINGS` with their replacement.
 
@@ -107,11 +107,10 @@ To add a harness or a model server, add a config entry. No code changes.
 
 `generate(workspace, *, ignore_drift=False, force_overwrite=False)` writes the full package-managed set into the workspace:
 
-- `.claude/commands/daily-driver/*.md` and `.claude/agents/daily-driver/*.md` from `resources/slash_commands/` and `resources/agents/` (manifest-guarded)
-- `.opencode/commands/daily-driver/*.md`, each command in opencode's format: `description` frontmatter, then the body rendered with `claude_code=False` (`core.prompt_file.opencode_command`); day-start, day-end, and check-in carry the `work-planner` persona inline (manifest-guarded)
+- `.claude/commands/daily-driver/*.md` and `.opencode/commands/daily-driver/*.md`, the same file for each command from `resources/slash_commands/` (`core.prompt_file.command_file`): `description` frontmatter, then the body; day-start, day-end, and check-in carry the `work-planner` persona inline (manifest-guarded)
+- `.claude/agents/daily-driver/*.md` from `resources/agents/` (manifest-guarded)
 - `.claude/settings.local.json`, rendered from the template and merged (not manifest-guarded — see below)
 - the rendered contract root templates (`ENTRIES`, e.g. `README.md`) (manifest-guarded)
-- `.claude/hooks/*.sh` from `resources/templates/hooks/` (manifest-guarded)
 
 Those are the only workspace paths generate touches; all other user files are sacred. Each `PackageDataDir` declares its source package and `.claude/` destination; `generate` walks core's baseline dirs plus the `package_data_dirs` of each plugin switched on.
 
@@ -121,7 +120,7 @@ Key invariants:
 
 - **Version stamp written last.** A crash mid-generate leaves the stamp stale; the next invocation re-runs. Idempotent by construction.
 - **The manifest forgets removed files.** At the end of a run `manifest.prune_missing` drops entries for files that are gone (stale removal, a `--reset` wipe). Every file still shipped was just rewritten, so a missing file is one the package no longer ships; without the prune, `doctor` would report it missing forever.
-- **SHA-256 manifest guards user edits.** `_render_package_md` (the `.md` files), `_render_contract_entries` (root templates), and `_copy_hooks` (the `.sh` hooks) all check the manifest before overwriting and record each written file's hash. A user edit flips the hash; subsequent generates skip that file and log a warning. `doctor --fix` respects this; `doctor --reset` (`force_overwrite=True`) is the nuclear option that overwrites. `settings.local.json` is the exception — it merges rather than being manifest-guarded.
+- **SHA-256 manifest guards user edits.** `_render_package_md` (the `.md` files) and `_render_contract_entries` (root templates) both check the manifest before overwriting and record each written file's hash. A user edit flips the hash; subsequent generates skip that file and log a warning. `doctor --fix` respects this; `doctor --reset` (`force_overwrite=True`) is the nuclear option that overwrites. `settings.local.json` is the exception — it merges rather than being manifest-guarded.
 - **`settings.local.json` merges instead of overwriting.** Package-managed top-level keys are refreshed from the template; user-added top-level keys are preserved.
 - **Concurrency.** Generate acquires an exclusive `generate.lock` under `ephemeral_dir` and re-checks drift inside the lock (double-checked locking).
 
@@ -250,7 +249,7 @@ All YAML reads/writes and the focus lock use `core.locking.file_lock` (wrapping 
 | Business logic in `cli/commands/*.py` | Move to `core/<name>.py` |
 | `subprocess.run(...)` in `core/` or `cli/` | Add a wrapper in `integrations/` |
 | Reading/writing YAML without `file_lock` | Always guard with `core.locking.file_lock(path)` |
-| Adding a `.md` file under `.claude/commands/daily-driver/`, `.claude/agents/daily-driver/`, or `.opencode/commands/daily-driver/`, or a `.sh` file under `.claude/hooks/` | `doctor --fix` deletes it on regeneration and `doctor --reset` wipes those directories; put your own commands in `commands/user/` or `agents/user/` (see [`.claude/` ownership](../configuration.md#claude-ownership)) |
+| Adding a `.md` file under `.claude/commands/daily-driver/`, `.claude/agents/daily-driver/`, or `.opencode/commands/daily-driver/` | `doctor --fix` deletes it on regeneration and `doctor --reset` wipes those directories; put your own commands in `commands/user/` or `agents/user/` (see [`.claude/` ownership](../configuration.md#claude-ownership)) |
 | Unknown keys under the config root | The load warns and ignores them, and `doctor` fails. Nest under `plugins.<namespace>:` |
 | Bare `print(...)` for status text | Use `Console.info/success/warning/error` from `core/console.py` — those route to stderr. Use `Console.emit_json` for machine-readable JSON and reserve bare `print()` for single resolved paths and plain stdout text |
 | `logging.getLogger(__name__)` outside `daily_driver` root | Use `dd_logging.get_logger(__name__)` so the logger is under the `daily_driver.*` namespace and inherits the configured handler |

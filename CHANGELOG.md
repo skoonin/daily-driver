@@ -16,8 +16,13 @@ User-visible changes per release, newest first; each entry links its PR. Granula
 
 ### Changed
 
-- **`day-start`, `day-end`, and `check-in` give Claude Code and opencode the same steps.** Only Claude Code saves memories at the end of `day-end`, because opencode has no memory folder. When `daily-driver day-start` has not run today, `check-in` now names that command in Claude Code too, not `/daily-driver:day-start`. Only `daily-driver day-start` records the start of your day. (#294)
-- **A Claude Code session that you start yourself in the workspace now runs as the `work-planner` agent,** like a session that `day-start`, `day-end`, or `check-in` starts. Before, `/daily-driver:day-end` typed in such a session ran without the agent. `daily-driver summary` also runs as `work-planner` now. Daily Driver sets this with `agent` in `.claude/settings.local.json`; the `--agent` option of a launcher still wins. Run `daily-driver doctor --fix` to add it to a workspace. `doctor --fix` also replaces an `agent` value that you set there. (#294)
+- **`day-start`, `day-end`, and `check-in` give Claude Code and opencode the same steps and the same `work-planner` instructions.** The command files now hold the `work-planner` agent's instructions in Claude Code too, so a command that you type in a session you started yourself gets them. Run `daily-driver doctor --fix` to update a workspace. (#294)
+  - At the end of `day-end`, the AI saves the patterns it noticed with its memory tool, if it has one. Before, only Claude Code saved them, in its memory folder.
+  - Before it uses the current date or time, the AI runs `date`.
+  - When `daily-driver day-start` has not run today, `check-in` now names that command in Claude Code too, not `/daily-driver:day-start`. Only `daily-driver day-start` records the start of your day.
+  - A new `voice-profile.md` tells you to run `daily-driver voice-update --from <file>`, not `/daily-driver:voice-update`.
+- **BREAKING: the `--agent` option of `day-start`, `day-end`, `check-in`, and `resume` is removed, and so is the `{agent}` placeholder of provider templates.** The commands carry the `work-planner` instructions, so no agent is loaded. A provider of your own whose template uses `{agent}` fails to load; remove that group from the template. (#294)
+- **BREAKING: the Claude Code hook that added the current time to each message is removed.** The `work-planner` instructions tell the AI to run `date` instead, in every harness. `doctor --fix` removes the hook from `.claude/settings.local.json`. Daily Driver no longer manages `.claude/hooks/`; you can delete `.claude/hooks/hook-current-time.sh`. (#294)
 - **BREAKING: several job search settings are renamed, merged, or removed.** A settings file that still has an old setting shows a warning that names the new one, and the old setting is ignored (#283):
 
   | Old | New |

@@ -86,7 +86,6 @@ daily_driver = [
     "resources/templates/.*.j2",
     "resources/templates/*.md",
     "resources/templates/*.yaml",
-    "resources/templates/hooks/*.sh",
     "plugins/job_search/templates/*.j2",
 ]
 

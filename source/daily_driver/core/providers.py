@@ -45,7 +45,6 @@ _LAUNCH = frozenset(
         "session_id",
         "session_name",
         "model",
-        "agent",
     }
 )
 _HEADLESS = frozenset({"workspace", "model", "system", "session_id"})

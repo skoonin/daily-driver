@@ -20,7 +20,7 @@ daily standups, weekly reviews, monthly rollups, or any
 
 ### 1. Confirm the range and mode
 
-Echo the resolved window back to the user before running. Example: "Summarizing
+Run `date` to get today's date; do not guess it. Echo the resolved window back to the user before running. Example: "Summarizing
 the last 2 weeks (2026-04-08 .. 2026-04-22) at medium detail, no filters."
 
 ### 2. Run the summary command

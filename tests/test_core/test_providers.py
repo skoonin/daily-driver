@@ -339,6 +339,7 @@ def test_extending_a_user_entry_does_not_inherit_its_tasks() -> None:
         ("agent", ["tool", "{command}"], "command"),
         ("text", ["tool", "{session_name}"], "session_name"),
         ("run", ["tool", "{system}"], "system"),
+        ("run", ["tool", ["--agent", "{agent}"]], "agent"),
     ],
 )
 def test_placeholder_outside_its_template_rejected(
@@ -413,7 +414,7 @@ def test_placeholder_that_can_be_empty_must_be_in_a_group(
         {"agent": ["tool"], "cleanup": ["tool", "--dir", "{workspace}"]},
         {"text": ["tool", "{model}"], "model": "m"},
         {"agent": ["tool", ["--system", "{system}"]]},
-        {"run": ["tool", "{command}", "{prompt_file}", "{session_name}", "{agent}"]},
+        {"run": ["tool", "{command}", "{prompt_file}", "{session_name}"]},
         {"run": ["tool"], "resume": ["tool", "{workspace}", "{session_id}"]},
     ],
 )

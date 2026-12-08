@@ -170,7 +170,6 @@ def _spawn(
     command: str | None,
     session_id: str | None,
     session_name: str,
-    agent: str,
     model: str | None,
 ) -> int:
     template = _template(provider, template_name)
@@ -179,13 +178,10 @@ def _spawn(
         "command": command,
         "session_id": session_id,
         "session_name": session_name,
-        "agent": agent,
         "model": model,
     }
     if command is not None and ai.uses(template, "prompt_file"):
-        values["prompt_file"] = str(
-            write_prompt_file(workspace, command=command, agent=agent)
-        )
+        values["prompt_file"] = str(write_prompt_file(workspace, command=command))
     argv = ai.render(template, values, provider=provider.name)
     return ai.spawn(provider, argv)
 
@@ -196,7 +192,6 @@ def launch_fresh_and_record(
     provider: Provider,
     command: str,
     session_name: str,
-    agent: str,
     model: str | None,
 ) -> int:
     """Start a fresh session, record it as the workspace's most recent, spawn.
@@ -226,7 +221,6 @@ def launch_fresh_and_record(
         command=command,
         session_id=session_id,
         session_name=session_name,
-        agent=agent,
         model=model,
     )
 
@@ -237,7 +231,6 @@ def reattach_or_fresh(
     provider: Provider,
     command: str | None,
     session_name: str,
-    agent: str,
     model: str | None,
 ) -> int:
     """Reattach to the most-recent workspace session, or start fresh if none exists.
@@ -263,7 +256,6 @@ def reattach_or_fresh(
             provider=provider,
             command=command,
             session_name=session_name,
-            agent=agent,
             model=model,
         )
     if other_provider:
@@ -281,7 +273,6 @@ def reattach_or_fresh(
         command=command,
         session_id=resume_id,
         session_name=session_name,
-        agent=agent,
         model=_session_model(provider, workspace, model),
     )
 

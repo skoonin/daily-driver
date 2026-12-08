@@ -80,7 +80,6 @@ A placeholder outside a group that has no value is an error. Some placeholders c
 | `{session_id}` | all | The session ID that was made or saved. The provider must have a `session_id` format. |
 | `{session_name}` | `run`, `resume` | The `--session-name` option. |
 | `{model}` | all | The `--model` option, else the `model` of the provider. |
-| `{agent}` | `run`, `resume` | The `--agent` option. |
 | `{system}` | `agent`, `text`, `cleanup` | The system text of a text task. When a `text` template has no `{system}`, Daily Driver puts the system text in front of the prompt. |
 
 A template that uses a placeholder not listed for it is rejected when the config loads.
@@ -123,9 +122,7 @@ Daily Driver checks `ai` and the plugin routes when it reads the config. A comma
 
 Each interactive session gets an ID in the `session_id` format of the provider. Daily Driver saves the ID and the name of the provider. `resume` and a continuing `check-in` use them. If the `interactive` provider is not the one that started the saved session, `resume` stops and says so.
 
-For Claude Code, the instructions for each launcher come from the `.claude/` files in the workspace. Daily Driver writes those files for every workspace. Other providers do not read `.claude/`. For a provider whose `run` template has `{prompt_file}`, Daily Driver writes the instructions to `.daily-driver/state/prompts/<command>.md` before each launch.
-
-Daily Driver also writes each command for opencode to `.opencode/commands/daily-driver/`. In an opencode session, type `/daily-driver/check-in` or another command name. The `day-start`, `day-end`, and `check-in` commands also hold the instructions of the `work-planner` agent, because a session that you start yourself loads no agent.
+Every provider gets the same instructions. Daily Driver writes each command to `.claude/commands/daily-driver/` for Claude Code and to `.opencode/commands/daily-driver/` for opencode. In an opencode session, type `/daily-driver/check-in` or another command name. The `day-start`, `day-end`, and `check-in` commands also hold the instructions of the `work-planner` agent, so a launcher and a session that you start yourself get the same instructions. For a provider whose `run` template has `{prompt_file}`, Daily Driver writes the same instructions to `.daily-driver/state/prompts/<command>.md` before each launch.
 
 ### Model of an opencode session
 

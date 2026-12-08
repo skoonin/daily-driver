@@ -93,19 +93,14 @@ def add_session_args(parser: argparse.ArgumentParser) -> None:
     """Register the session flags shared by the interactive launchers.
 
     day-start, day-end, check-in, and the generic launcher factory all expose
-    the same `--session-name` / `--agent` / `--model` trio; this keeps their
-    definitions in one place. Call BEFORE add_global_flags so these render
-    above the global-options group.
+    the same `--session-name` / `--model` pair; this keeps their definitions in
+    one place. Call BEFORE add_global_flags so these render above the
+    global-options group.
     """
     parser.add_argument(
         "--session-name",
         default=None,
         help="Custom name for this session (defaults to a timestamped name)",
-    )
-    parser.add_argument(
-        "--agent",
-        default="work-planner",
-        help="Agent to load, where the provider supports one (default: work-planner)",
     )
     parser.add_argument(
         "--model",

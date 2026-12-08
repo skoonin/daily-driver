@@ -75,7 +75,7 @@ def _write_plan_stub_if_absent(path: Path, day: date_cls) -> None:
         "---\n"
         "\n"
         "<!-- Plan stub written by `daily-driver day-start`. "
-        "Claude will populate this file. -->\n"
+        "The AI session will populate this file. -->\n"
     )
     path.write_text(stub, encoding="utf-8")
 
@@ -127,7 +127,6 @@ def run(args: argparse.Namespace) -> int:
             provider=provider,
             command=_SLASH_COMMAND,
             session_name=session_name,
-            agent=args.agent,
             model=args.model,
         )
     except Exception as exc:  # noqa: BLE001

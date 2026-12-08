@@ -215,21 +215,23 @@ def test_generate_renders_settings_json(tmp_path: Path) -> None:
     data = json.loads(settings_path.read_text(encoding="utf-8"))
     assert data["metadata"]["daily_driver_version"] == "1.2.3"
     assert "permissions" in data
+    # The command files carry the persona; an `agent` here would load it twice.
+    assert "agent" not in data
 
 
-def test_settings_start_claude_code_sessions_as_the_shipped_agent(
-    tmp_path: Path,
-) -> None:
-    """A Claude Code session opened by hand gets the agent the launchers load."""
+def test_settings_clear_the_hooks_an_older_version_wired(tmp_path: Path) -> None:
+    """The time hook script is gone, so no hook may still point at it."""
     ws = _FakeWorkspace.make(tmp_path, version="1.2.3")
+    settings_path = tmp_path / ".claude" / "settings.local.json"
+    settings_path.parent.mkdir(parents=True)
+    old_hook = {"hooks": [{"type": "command", "command": "sh hook-current-time.sh"}]}
+    settings_path.write_text(
+        json.dumps({"hooks": {"UserPromptSubmit": [old_hook]}}), encoding="utf-8"
+    )
 
     generate.generate(ws)
 
-    settings = json.loads(
-        (tmp_path / ".claude" / "settings.local.json").read_text(encoding="utf-8")
-    )
-    agent = tmp_path / ".claude" / "agents" / "daily-driver" / f"{settings['agent']}.md"
-    assert f"\nname: {settings['agent']}\n" in agent.read_text(encoding="utf-8")
+    assert json.loads(settings_path.read_text(encoding="utf-8"))["hooks"] == {}
 
 
 def test_generate_drops_commands_removed_from_package(
@@ -406,11 +408,11 @@ def test_concurrent_invocations_only_one_wipe(tmp_path: Path) -> None:
     assert outcomes == ["ok", "ok"], f"unexpected outcomes: {outcomes}"
 
     # _wipe_and_recreate runs once each for .claude/commands/, .opencode/commands/,
-    # agents/, and hooks/. If the double-check fails, both processes would wipe
-    # (total 8 calls).
+    # and agents/. If the double-check fails, both processes would wipe
+    # (total 6 calls).
     total_wipes = len(wipe_calls)
-    assert total_wipes == 4, (
-        f"expected 4 wipe calls (one process), got {total_wipes} — "
+    assert total_wipes == 3, (
+        f"expected 3 wipe calls (one process), got {total_wipes} — "
         "double-checked locking may be missing or broken"
     )
 
@@ -497,6 +499,9 @@ def test_generate_records_manifest_for_copied_files(
 # ---------------------------------------------------------------------------
 
 
+_HELLO_COMMAND = "# Session: hello\n\noriginal package content\n"
+
+
 def _setup_fake_pkg_with_file(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -548,7 +553,7 @@ def test_force_overwrite_false_preserves_user_edited_file(
     generate.generate(ws)
 
     dest_file = tmp_path / ".claude" / "commands" / "daily-driver" / "hello.md"
-    assert dest_file.read_text(encoding="utf-8") == "original package content"
+    assert dest_file.read_text(encoding="utf-8") == _HELLO_COMMAND
 
     # Simulate user edit.
     dest_file.write_text("user customization", encoding="utf-8")
@@ -581,7 +586,7 @@ def test_force_overwrite_true_overwrites_user_edited_file(
     # force_overwrite=True + ignore_drift=True (simulates --reset).
     generate.generate(ws, ignore_drift=True, force_overwrite=True)
 
-    assert dest_file.read_text(encoding="utf-8") == "original package content"
+    assert dest_file.read_text(encoding="utf-8") == _HELLO_COMMAND
 
 
 def test_ignore_drift_true_force_overwrite_false_preserves_edits(
@@ -831,7 +836,9 @@ def test_synthetic_plugin_package_data_copied_and_recorded(
 
     dest = tmp_path / ".claude" / "commands" / "fake-plugin" / "plugin-cmd.md"
     assert dest.is_file(), "plugin .md must land under its declared dest"
-    assert dest.read_text(encoding="utf-8") == "plugin command"
+    assert (
+        dest.read_text(encoding="utf-8") == "# Session: plugin-cmd\n\nplugin command\n"
+    )
 
     stored = _manifest.load(ws.state_dir)
     rel = ".claude/commands/fake-plugin/plugin-cmd.md"
@@ -889,203 +896,6 @@ def test_job_search_on_generates_job_sections(tmp_path: Path) -> None:
     )
     assert "cover letter" in generated[".claude/agents/daily-driver/work-planner.md"]
     assert "daily-driver jobs run" in generated["README.md"]
-
-
-# ---------------------------------------------------------------------------
-# Hook scripts join the SHA-256 manifest contract (W1.2)
-# ---------------------------------------------------------------------------
-
-
-def _point_hooks_pkg_at(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *files: tuple[str, str]
-) -> Path:
-    """Make generate read its hook scripts from a fake package dir, not the wheel.
-
-    _copy_hooks resolves importlib.resources.files("...templates").joinpath("hooks");
-    redirect only that joinpath so the real templates package (settings, contract
-    templates) keeps working.
-    """
-    fake_hooks = tmp_path / "fake-hooks"
-    fake_hooks.mkdir(exist_ok=True)
-    for name, content in files:
-        (fake_hooks / name).write_text(content, encoding="utf-8")
-
-    real_files = generate.importlib.resources.files
-
-    def fake_files(anchor: str):  # type: ignore[return]
-        if anchor == "daily_driver.resources.templates":
-            real = real_files(anchor)
-
-            class _Stub:
-                def joinpath(self, name: str) -> object:
-                    if name == "hooks":
-                        return fake_hooks
-                    return real.joinpath(name)
-
-            return _Stub()
-        return real_files(anchor)
-
-    monkeypatch.setattr(generate.importlib.resources, "files", fake_files)
-    return fake_hooks
-
-
-def test_user_edited_hook_survives_drift_regenerate(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A user edit to a managed hook script must survive a drift-triggered generate."""
-    ws = _FakeWorkspace.make(tmp_path, version="1.0.0")
-    _point_hooks_pkg_at(tmp_path, monkeypatch, ("hook-x.sh", "#!/bin/sh\noriginal\n"))
-
-    generate.generate(ws)
-
-    hook = tmp_path / ".claude" / "hooks" / "hook-x.sh"
-    assert hook.read_text(encoding="utf-8") == "#!/bin/sh\noriginal\n"
-
-    # Simulate a user edit, then force drift.
-    hook.write_text("#!/bin/sh\noriginal\n# USER MARKER\n", encoding="utf-8")
-    version_stamp.write(ws.state_dir, "0.9.0")
-
-    generate.generate(ws, ignore_drift=False, force_overwrite=False)
-
-    assert "# USER MARKER" in hook.read_text(
-        encoding="utf-8"
-    ), "user edit to hook script must be preserved across a drift regenerate"
-
-
-def test_pristine_hook_updated_on_drift(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """An unedited hook must be refreshed when the package ships new content."""
-    ws = _FakeWorkspace.make(tmp_path, version="1.0.0")
-    fake_hooks = _point_hooks_pkg_at(
-        tmp_path, monkeypatch, ("hook-x.sh", "#!/bin/sh\nv1\n")
-    )
-
-    generate.generate(ws)
-
-    hook = tmp_path / ".claude" / "hooks" / "hook-x.sh"
-    assert hook.read_text(encoding="utf-8") == "#!/bin/sh\nv1\n"
-
-    # New package content, no user edit, drift the stamp.
-    (fake_hooks / "hook-x.sh").write_text("#!/bin/sh\nv2\n", encoding="utf-8")
-    version_stamp.write(ws.state_dir, "0.9.0")
-
-    generate.generate(ws, ignore_drift=False, force_overwrite=False)
-
-    assert (
-        hook.read_text(encoding="utf-8") == "#!/bin/sh\nv2\n"
-    ), "pristine hook must be updated from the new package snapshot"
-
-
-def test_hook_recorded_in_manifest(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Hook scripts must be recorded in the SHA-256 manifest after generate."""
-    from daily_driver.core import manifest as _manifest
-
-    ws = _FakeWorkspace.make(tmp_path, version="1.0.0")
-    _point_hooks_pkg_at(tmp_path, monkeypatch, ("hook-x.sh", "#!/bin/sh\nbody\n"))
-
-    generate.generate(ws)
-
-    stored = _manifest.load(ws.state_dir)
-    rel = ".claude/hooks/hook-x.sh"
-    assert rel in stored, "hook script must be recorded in the SHA-256 manifest"
-
-
-def test_force_overwrite_replaces_user_edited_hook(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """force_overwrite=True (doctor --reset) must overwrite a user-edited hook."""
-    ws = _FakeWorkspace.make(tmp_path, version="1.0.0")
-    _point_hooks_pkg_at(tmp_path, monkeypatch, ("hook-x.sh", "#!/bin/sh\noriginal\n"))
-
-    generate.generate(ws)
-
-    hook = tmp_path / ".claude" / "hooks" / "hook-x.sh"
-    hook.write_text("#!/bin/sh\nuser edit\n", encoding="utf-8")
-
-    generate.generate(ws, ignore_drift=True, force_overwrite=True)
-
-    assert (
-        hook.read_text(encoding="utf-8") == "#!/bin/sh\noriginal\n"
-    ), "force_overwrite must reset a user-edited hook to package content"
-
-
-def test_preserved_hook_counted_in_generation_result(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A user-edited hook skipped on drift must increment GenerationResult.n_preserved."""
-    ws = _FakeWorkspace.make(tmp_path, version="1.0.0")
-    _point_hooks_pkg_at(tmp_path, monkeypatch, ("hook-x.sh", "#!/bin/sh\noriginal\n"))
-
-    generate.generate(ws)
-
-    hook = tmp_path / ".claude" / "hooks" / "hook-x.sh"
-    hook.write_text("#!/bin/sh\nuser edit\n", encoding="utf-8")
-    version_stamp.write(ws.state_dir, "0.9.0")
-
-    result = generate.generate(ws, ignore_drift=False, force_overwrite=False)
-
-    assert result is not None
-    assert (
-        result.n_preserved >= 1
-    ), "preserved hook must be folded into n_preserved, not invisible"
-
-
-def test_stale_hook_removed_on_regenerate(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A hook dropped from package data must be reaped from .claude/hooks/ on regenerate."""
-    ws = _FakeWorkspace.make(tmp_path, version="1.0.0")
-    fake_hooks = _point_hooks_pkg_at(
-        tmp_path,
-        monkeypatch,
-        ("hook-keep.sh", "#!/bin/sh\nkeep\n"),
-        ("hook-drop.sh", "#!/bin/sh\ndrop\n"),
-    )
-
-    generate.generate(ws)
-
-    drop = tmp_path / ".claude" / "hooks" / "hook-drop.sh"
-    assert drop.is_file()
-
-    # New package snapshot no longer ships hook-drop.sh.
-    (fake_hooks / "hook-drop.sh").unlink()
-    version_stamp.write(ws.state_dir, "0.9.0")
-
-    generate.generate(ws, ignore_drift=False, force_overwrite=False)
-
-    assert (
-        not drop.exists()
-    ), "hook absent from new package snapshot must be removed, not left as a zombie"
-    assert (
-        tmp_path / ".claude" / "hooks" / "hook-keep.sh"
-    ).is_file(), "shipped hook must remain"
-
-
-def test_user_edited_stale_hook_preserved(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A user-edited hook dropped from package data must be preserved (matching .md)."""
-    ws = _FakeWorkspace.make(tmp_path, version="1.0.0")
-    fake_hooks = _point_hooks_pkg_at(
-        tmp_path, monkeypatch, ("hook-drop.sh", "#!/bin/sh\noriginal\n")
-    )
-
-    generate.generate(ws)
-
-    drop = tmp_path / ".claude" / "hooks" / "hook-drop.sh"
-    drop.write_text("#!/bin/sh\nuser edit\n", encoding="utf-8")
-
-    # Drop it from the package and regenerate on drift.
-    (fake_hooks / "hook-drop.sh").unlink()
-    version_stamp.write(ws.state_dir, "0.9.0")
-
-    generate.generate(ws, ignore_drift=False, force_overwrite=False)
-
-    assert drop.exists(), "user-edited hook absent from package must be preserved"
-    assert drop.read_text(encoding="utf-8") == "#!/bin/sh\nuser edit\n"
 
 
 def test_two_sources_sharing_a_dest_keep_both(

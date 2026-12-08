@@ -1,7 +1,7 @@
 claude:
   session_id: "{uuid}"
-  run: ["claude", ["--agent", "{agent}"], ["-n", "{session_name}"], ["--session-id", "{session_id}"], ["--model", "{model}"], ["{command}"], "--add-dir", "{workspace}"]
-  resume: ["claude", ["--agent", "{agent}"], ["-n", "{session_name}"], "--resume", "{session_id}", ["--model", "{model}"], ["{command}"], "--add-dir", "{workspace}"]
+  run: ["claude", ["-n", "{session_name}"], ["--session-id", "{session_id}"], ["--model", "{model}"], ["{command}"], "--add-dir", "{workspace}"]
+  resume: ["claude", ["-n", "{session_name}"], "--resume", "{session_id}", ["--model", "{model}"], ["{command}"], "--add-dir", "{workspace}"]
   agent: ["claude", "-p", "--no-session-persistence", ["--model", "{model}"], "--add-dir", "{workspace}"]
   text: ["claude", "-p", "--no-session-persistence", "--safe-mode", ["--model", "{model}"], ["--system-prompt", "{system}"]]
 opencode:

@@ -131,16 +131,16 @@ Write the notes to `$NOTES_PATH` with YAML frontmatter followed by the markdown 
 
 See the work-planner agent's "Plan File Frontmatter" and "Day-end Status Rules" sections for the exact schema.
 
-{% if claude_code %}
 ## 10. Learn
 
-After saving, write memory entries for non-obvious patterns using the project memory system at `~/.claude/projects/.../memory/`. Only save what would not be obvious from reading the code or git history.
+If you have a memory tool, save the non-obvious patterns from today with it. If you have no memory tool, skip this step.
 
 Ask yourself:
-- Did a task take 2x+ longer than planned? Save a `project` memory with the reason.
-- Was there a recurring unplanned interrupt (same person, same type)? Save a `feedback` or `project` memory.
-- Did a time block strategy work unusually well or poorly? Save a `feedback` memory.
-- Did you learn something about a tool or integration that will affect future sessions? Save a `reference` or `project` memory.
+- Did a task take 2x+ longer than planned? Save the reason.
+- Was there a recurring unplanned interrupt (same person, same type)?
+- Did a time block strategy work unusually well or poorly?
+- Which categories are moving, and which are stalled?
+- At what time of day was the user most productive?
+- Did you learn something about a tool or integration that will affect future sessions?
 
-If nothing non-obvious emerged today, skip this step — do not write memory entries for things that are self-evident or already in the codebase.
-{% endif %}
+Do not save what is self-evident or already in the workspace files. If nothing non-obvious emerged today, save nothing.
