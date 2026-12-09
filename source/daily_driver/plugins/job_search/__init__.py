@@ -27,8 +27,8 @@ _ROUTE_THROUGH_PROVIDERS = (
 )
 
 _ONE_REVIEW_SWITCH = (
-    "delete it; set plugins.job_search.enrichment.enabled, which turns the "
-    "whole job review on or off."
+    "delete it. The job review is on again, even if you had turned it off; "
+    "set plugins.job_search.enrichment.enabled: false to turn it off."
 )
 _MAX_RESULTS = (
     "delete it; set plugins.job_search.scraper.max_results, the most jobs per "
@@ -78,12 +78,13 @@ PLUGIN = Plugin(
         "plugins.job_search.enrichment.fit_notes": _ROUTE_THROUGH_PROVIDERS,
         "scheduler.jobs": (
             "delete it and the indented lines under it; set "
-            "plugins.job_search.scheduler.run instead, where `enabled: false` "
-            "turns the run off."
+            "plugins.job_search.scheduler.run instead. The scheduled run is "
+            "on again, even if you had turned it off; set `enabled: false` there."
         ),
         "plugins.job_search.scraper.enabled": (
-            "delete it; `jobs run` searches the sites listed under "
-            "plugins.job_search.sources."
+            "delete it. Searching is on again, even if you had turned it off; "
+            "`jobs run` searches the sites listed under "
+            "plugins.job_search.sources, so remove a site there to skip it."
         ),
         "plugins.job_search.scraper.parallel_workers": (
             "rename it to plugins.job_search.scraper.max_parallel."
@@ -111,8 +112,8 @@ PLUGIN = Plugin(
         ),
         "scheduler.discovery": (
             "delete it and the indented lines under it; set "
-            "plugins.job_search.scheduler.discovery instead, where `enabled: false` "
-            "turns the run off."
+            "plugins.job_search.scheduler.discovery instead. The scheduled run is "
+            "on again, even if you had turned it off; set `enabled: false` there."
         ),
     },
 )

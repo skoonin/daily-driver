@@ -444,28 +444,30 @@ def test_no_enrich_run_persists_scraped_descriptions(
 
 
 def test_folded_update_preserves_concurrent_hand_edit(tmp_path: Path) -> None:
-    """_apply_folded_updates writes only enrichment-owned cells, so a Status
-    hand-edited on disk mid-run survives the write-back; duplicate-identity
-    rows all receive the update."""
+    """A backlog write-back keeps a Status hand-edited on disk mid-run;
+    duplicate-identity rows all receive the update."""
+    csv_path = tmp_path / "jobs.csv"
+    stored = make_enriched(company="Acme", url="https://old/1").to_csv_row()
+    _seed_jobs_csv(csv_path, [stored, stored])
     sink = runner._JobSink(
-        csv_path=tmp_path / "jobs.csv",
+        csv_path=csv_path,
         lock_path=tmp_path / ".lock",
         header=list(CANONICAL_HEADER),
         known_urls=set(),
         known_keys=set(),
         plugin=JobSearchPlugin.model_validate({}),
+        preexisting_rows=[stored, stored],
     )
-    enriched = make_enriched(company="Acme", url="https://old/1", fit=8, notes="scored")
-    sink.folded_rows = [enriched]
+    jobs = [make_enriched(company="Acme", url="https://old/1") for _ in range(2)]
+    sink.fold(jobs, [0, 1])
+    jobs[:] = [job.with_updates(fit=8, notes="scored") for job in jobs]
     # Two physical rows sharing the identity; the user flipped Status on disk
     # mid-run -- the folded write-back must keep it.
-    row_a = make_enriched(company="Acme", url="https://old/1").to_csv_row()
-    row_a["Status"] = "applied"
-    row_b = make_enriched(company="Acme", url="https://old/1").to_csv_row()
-    leading = [row_a, row_b]
+    _seed_jobs_csv(csv_path, [{**stored, "Status": "applied"}, stored])
 
-    sink._apply_folded_updates(leading)
+    sink.flush()
 
+    row_a, row_b = _read_csv(csv_path)
     assert row_a["Status"] == "applied"  # hand-edit survives
     assert row_a["Fit"] == "8" and row_b["Fit"] == "8"  # both duplicates updated
     assert row_a["Notes"] == "scored"

@@ -74,7 +74,7 @@ When given raw data from gather commands (calendar, tracker, carry-forward):
 2. Review the tracker by category — surface overdue follow-ups and
    active entries that need attention today
 3. List tasks for the day across all relevant categories
-4. Note carryover items from yesterday's notes if available
+4. Note carryover items from the latest earlier notes if available
 {% if plan_style == "priorities" %}
 5. Propose an ordered priority list for the day, with a reason for each
    item's position. No times, no durations

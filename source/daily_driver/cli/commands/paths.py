@@ -8,7 +8,12 @@ from daily_driver.cli._common import add_global_flags, resolve_workspace
 from daily_driver.cli.commands._utils import resolve_date
 from daily_driver.core.console import Console
 from daily_driver.core.daily_state import state_path as daily_state_path
-from daily_driver.core.workspace import WorkspaceError, daily_dir, daily_file
+from daily_driver.core.workspace import (
+    WorkspaceError,
+    daily_dir,
+    daily_file,
+    previous_notes_file,
+)
 
 _CHOICES = (
     "root",
@@ -49,12 +54,23 @@ def add_parser(
         default=False,
         help="Emit all paths as JSON instead of a single path",
     )
+    parser.add_argument(
+        "--previous",
+        action="store_true",
+        default=False,
+        help="With daily-notes: the latest notes file before --date, if any",
+    )
     add_global_flags(parser)
-    parser.set_defaults(func=run)
+    parser.set_defaults(func=run, paths_parser=parser)
     return parser
 
 
 def run(args: argparse.Namespace) -> int:
+    if args.previous and (args.kind != "daily-notes" or args.json):
+        args.paths_parser.error(
+            "--previous works only with daily-notes, without --json"
+        )
+
     try:
         workspace = resolve_workspace(args)
     except WorkspaceError as exc:
@@ -65,6 +81,14 @@ def run(args: argparse.Namespace) -> int:
         when = resolve_date(args.date)
     except ValueError as exc:
         raise SystemExit(f"error: invalid --date: {args.date}") from exc
+
+    if args.previous:
+        previous = previous_notes_file(workspace.root, when)
+        if previous is None:
+            Console.info(f"no notes before {when.isoformat()}")
+        else:
+            print(previous)
+        return 0
 
     if getattr(args, "json", False):
         from daily_driver.core.tracker import Tracker

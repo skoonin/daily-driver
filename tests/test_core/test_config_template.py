@@ -235,6 +235,9 @@ _UNTEMPLATED: frozenset[str] = frozenset(
         "ai.providers.resume",
         "ai.providers.agent",
         "ai.providers.text",
+        # Files that a built-in's `text` template depends on; they ship and
+        # change with that template.
+        "ai.providers.text_files",
         "ai.providers.session_id",
         # Job search has one task, so the template routes it with
         # tasks.fit_notes; provider would say the same thing twice.

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.resources
+import shlex
 import sys
 import traceback
 from pathlib import Path
@@ -161,7 +162,7 @@ def _format_summary(
 
     `generate_result` is the return value of `core.generate.generate()`:
     None when the version-stamp fast-path skipped all work; a
-    GenerationResult with `n_written` / `n_preserved` otherwise.
+    GenerationResult with `n_written` / `n_preserved` / `kept_entries` otherwise.
     A plugin that is off is not mentioned, unless `--force` switched it off
     (`switched_off`).
     """
@@ -173,13 +174,22 @@ def _format_summary(
     if generate_result is None:
         lines.append("  Generated: unchanged (managed assets already current)")
     else:
-        count = getattr(generate_result, "n_written", 0) + getattr(
-            generate_result, "n_preserved", 0
+        kept = getattr(generate_result, "kept_entries", ())
+        count = (
+            getattr(generate_result, "n_written", 0)
+            + getattr(generate_result, "n_preserved", 0)
+            - len(kept)
         )
         lines.append(
             f"  Generated: .claude/*/daily-driver/* ({count} file"
             f"{'s' if count != 1 else ''})"
         )
+        if kept:
+            lines.append(
+                f"  Kept: your {', '.join(kept)}, not overwritten "
+                "(to replace it, delete it and run "
+                f"`daily-driver --workspace {shlex.quote(str(root))} doctor --fix`)"
+            )
     lines.extend(
         f"  {_title(plugin)}: on" for plugin in plugins_on if plugin.init_flag_help
     )

@@ -453,3 +453,41 @@ def test_load_names_a_removed_nested_setting_by_its_path(tmp_path, capsys):
         "plugins.job_search.enrichment.provider",
     ):
         assert f"ignoring {dotted}:" in err
+
+
+@pytest.mark.parametrize(
+    ("block", "turn_off"),
+    [
+        (
+            "plugins:\n  job_search:\n    enrichment:\n      enrich_fit: false\n",
+            "plugins.job_search.enrichment.enabled: false",
+        ),
+        (
+            "plugins:\n  job_search:\n    enrichment:\n      enrich_notes: false\n",
+            "plugins.job_search.enrichment.enabled: false",
+        ),
+        (
+            "plugins:\n  job_search:\n    scraper:\n      enabled: false\n",
+            "plugins.job_search.sources",
+        ),
+        (
+            "scheduler:\n  jobs:\n    time: null\nplugins:\n  job_search: {}\n",
+            "enabled: false",
+        ),
+        (
+            "scheduler:\n  discovery:\n    time: null\nplugins:\n  job_search: {}\n",
+            "enabled: false",
+        ),
+    ],
+)
+def test_a_removed_off_switch_says_the_work_is_on_again(
+    tmp_path, capsys, block, turn_off
+):
+    cfg_file = tmp_path / ".dd-config.yaml"
+    cfg_file.write_text(_TRACKER + block, encoding="utf-8")
+
+    load(cfg_file)
+
+    warning = " ".join(capsys.readouterr().err.split())
+    assert "is on again, even if you had turned it off" in warning
+    assert turn_off in warning

@@ -380,7 +380,7 @@ except ai.AIInvocationError as exc:
 | Surface | What it does |
 | --- | --- |
 | `provider_for(config, task, plugin=None)` | Returns the `Provider` for a task. For a plugin task: `plugins.<name>.tasks.<task>`, then `plugins.<name>.provider`, then `claude`. For a core task: the provider that lists it under `tasks`, else `claude`. |
-| `ai.invoke(provider, task, prompt, *, workspace=None, system=None, model=None, timeout=None)` | Runs a text or agent task and returns the answer. A command provider gets the prompt on stdin. An HTTP provider gets a chat completion request. A text task runs in an empty temporary directory, so put all data in the prompt. |
+| `ai.invoke(provider, task, prompt, *, workspace=None, system=None, model=None, timeout=None)` | Runs a text or agent task and returns the answer. A command provider gets the prompt on stdin. An HTTP provider gets a chat completion request. A text task runs in a temporary directory that holds only the provider's `text_files`, so put all data in the prompt. |
 | `ai.AIInvocationError`, `ai.AITimeoutError` | The only exceptions to catch, whichever provider ran. |
 | `parallel_calls(provider, task)` | How many calls of a task to run at the same time, for batch work: the task's `max_parallel`, lowered to the provider's `max_parallel` when that is set. |
 

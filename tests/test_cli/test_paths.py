@@ -160,3 +160,71 @@ def test_paths_rejects_unknown_kind(tmp_path: Path) -> None:
         app(["--workspace", str(ws), "paths", "bogus"])
 
     assert exc.value.code == 2
+
+
+def _previous_notes(
+    ws: Path, capsys: pytest.CaptureFixture[str], day: str
+) -> tuple[int, str]:
+    from daily_driver.cli.cli import app
+
+    argv = ["--workspace", str(ws), "paths", "daily-notes", "--previous", "-d", day]
+    rc = app(argv)
+    return rc, capsys.readouterr().out.strip()
+
+
+@pytest.mark.parametrize(
+    ("day", "expected"),
+    [("2026-12-07", "2026-12-04"), ("2027-01-04", "2026-12-07")],
+)
+def test_paths_previous_notes_is_the_latest_earlier_notes_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], day: str, expected: str
+) -> None:
+    from daily_driver.core.workspace import daily_file
+
+    ws = _init_workspace(tmp_path).resolve()
+    for noted in ("2026-11-30", "2026-12-04", "2026-12-07"):
+        path = daily_file(ws, date.fromisoformat(noted), "notes")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("notes\n", encoding="utf-8")
+    # Neither a plan nor a stray file counts as a day's notes.
+    daily_file(ws, date(2026, 12, 6), "plan").write_text("plan\n", encoding="utf-8")
+    (ws / "2026" / "12" / "meeting-notes.md").write_text("x\n", encoding="utf-8")
+
+    rc, out = _previous_notes(ws, capsys, day)
+
+    assert rc == 0
+    assert Path(out) == daily_file(ws, date.fromisoformat(expected), "notes")
+
+
+def test_paths_previous_notes_prints_nothing_when_there_are_none(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ws = _init_workspace(tmp_path)
+
+    assert _previous_notes(ws, capsys, "2026-12-07") == (0, "")
+
+
+def test_paths_previous_is_rejected_for_other_kinds(tmp_path: Path) -> None:
+    from daily_driver.cli.cli import app
+
+    ws = _init_workspace(tmp_path)
+
+    try:
+        rc = app(["--workspace", str(ws), "paths", "daily-plan", "--previous"])
+    except SystemExit as exc:
+        rc = exc.code
+        assert "unrecognized" not in str(rc)
+    assert rc not in (0, None)
+
+
+def test_day_start_reads_the_previous_notes_not_yesterdays() -> None:
+    from importlib.resources import files
+
+    prompt = (
+        files("daily_driver.resources.slash_commands")
+        .joinpath("daily-driver/day-start.md")
+        .read_text(encoding="utf-8")
+    )
+
+    assert "paths daily-notes --previous" in prompt
+    assert "date -v-1d" not in prompt

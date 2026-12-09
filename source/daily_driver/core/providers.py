@@ -111,6 +111,14 @@ def _template_texts(template: Template) -> list[str]:
     ]
 
 
+def _stays_inside(path: str) -> bool:
+    """Whether `path` is a relative file path that cannot leave its folder."""
+    parts = PurePosixPath(path).parts
+    return bool(
+        path.strip() and parts and not path.startswith(("/", "~")) and ".." not in parts
+    )
+
+
 class ModelFile(BaseModel):
     """A JSON file in the workspace that sets the model of interactive sessions.
 
@@ -126,13 +134,7 @@ class ModelFile(BaseModel):
     @field_validator("path")
     @classmethod
     def _inside_workspace(cls, value: str) -> str:
-        parts = PurePosixPath(value).parts
-        if (
-            not value.strip()
-            or not parts
-            or value.startswith(("/", "~"))
-            or ".." in parts
-        ):
+        if not _stays_inside(value):
             raise ValueError("must be a file path relative to the workspace, inside it")
         return value
 
@@ -156,6 +158,7 @@ class ProviderConfig(BaseModel):
     agent: Template | None = None
     text: Template | None = None
     cleanup: Template | None = None
+    text_files: dict[str, str] = {}
     session_id: str | None = None
     base_url: str | None = None
     model: str | None = None
@@ -198,6 +201,17 @@ class ProviderConfig(BaseModel):
                         f"templates can use {', '.join(sorted(known))}; "
                         f"{_BRACES_HINT}"
                     )
+        return value
+
+    @field_validator("text_files")
+    @classmethod
+    def _inside_text_folder(cls, value: dict[str, str]) -> dict[str, str]:
+        for path in value:
+            if not _stays_inside(path):
+                raise ValueError(
+                    f"{path!r} must be a relative file path that stays inside the "
+                    "temporary folder"
+                )
         return value
 
     @field_validator("model")
@@ -254,10 +268,13 @@ def _merge(base: ProviderConfig, override: ProviderConfig) -> ProviderConfig:
 
 def _check_shape(name: str, entry: ProviderConfig) -> None:
     launched = [field for field in _TEMPLATE_FIELDS if getattr(entry, field)]
-    if entry.base_url is not None and (launched or entry.session_id is not None):
+    program_only = launched or [
+        field for field in ("session_id", "text_files") if getattr(entry, field)
+    ]
+    if entry.base_url is not None and program_only:
         raise ValueError(
             f"ai.providers.{name}: base_url cannot be combined with "
-            f"{', '.join(launched or ['session_id'])}; a provider is either a "
+            f"{', '.join(program_only)}; a provider is either a "
             "program (templates) or an HTTP server (base_url)"
         )
     if entry.base_url is None and not (entry.run or entry.agent or entry.text):

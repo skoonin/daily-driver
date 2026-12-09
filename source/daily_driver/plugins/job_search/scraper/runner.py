@@ -255,10 +255,9 @@ def run_backfill(
 
     Locking: the sentinel ``file_lock`` is held for the WHOLE lifecycle -- the
     read of jobs.csv, the enrichment, and every rewrite all happen inside it.
-    backfill rewrites the file from its in-memory snapshot, so reading or
-    rewriting outside the lock would let a concurrent run's append slip into the
-    window and be clobbered. The sink is built with ``external_lock_held=True``
-    so its per-flush sections do not re-take the (non-reentrant) flock.
+    No other ``jobs`` command can write the file meanwhile. The sink is built
+    with ``external_lock_held=True`` so its per-flush sections do not re-take
+    the (non-reentrant) flock.
 
     The pre-mutation backup is LAZY: taken just before the first actual write
     (the sink's ``pre_write_hook``), so a no-op backfill (server down, nothing to
@@ -452,11 +451,8 @@ def run_backfill(
             if raw and raw != job.status
         ]
         # Unknown / hand-added columns (e.g. a user's "Priority") are not modelled
-        # by EnrichedJob; carry them through POSITIONALLY (the sink merges
-        # row_extras by index, lossless for empty/duplicate Links). The sink gets
-        # CANONICAL_HEADER plus the explicit extra-column ORDER from the file.
+        # by EnrichedJob; the flush merges onto the stored rows, so they stay.
         extra_columns = [c for c in stored_header if c not in CANONICAL_HEADER]
-        row_extras = [{c: r.get(c, "") for c in extra_columns} for r in stored_rows]
         if extra_columns:
             log.info(
                 "[backfill] carrying through %d non-canonical column(s): %s",
@@ -519,9 +515,7 @@ def run_backfill(
             external_lock_held=True,
             descriptions=store,
         )
-        sink.rows = jobs
-        sink.row_extras = row_extras
-        sink.extra_columns = extra_columns
+        sink.load_stored(jobs, stored_rows)
         # No-churn: every backfill flush (periodic and final) skips the write --
         # and the lazy backup -- when nothing actually changed on disk.
         sink.skip_flush_if_unchanged = True
@@ -1199,10 +1193,8 @@ def _run_impl(
         return 1
     try:
         known_urls, known_keys, header = load_existing_jobs(csv_path)
-        # Captured under the same lock as the dedup seed: the sink's flush
-        # rewrites the WHOLE file, so it must carry these rows through
-        # field-for-field or every pre-existing row would be wiped by the
-        # first flush.
+        # Captured under the same lock as the dedup seed: backlog selection,
+        # closure and the merge baselines all start from these rows.
         _, preexisting_rows = read_rows(csv_path)
         # A hand-edited row with MORE cells than the header parks the overflow
         # under DictReader's None key, which the rewrite's DictWriter drops
@@ -1584,8 +1576,7 @@ def _run_impl(
                 load_misses(csv_path),
                 today().isoformat(),
             )
-            sink.closures = closures
-            state.closed_verified = closure_stats["closed"]
+            sink.set_closures(closures)
             try:
                 with sink._disk_lock():
                     save_misses(csv_path, new_misses)
@@ -1593,6 +1584,12 @@ def _run_impl(
                 # Losing the miss ledger only restarts the 2-miss clock; the
                 # run itself is healthy.
                 log.warning("Could not persist board-diff miss counts: %s", exc)
+            if closures:
+                # Saved now so the summary and manifest count only the closures
+                # the rows still allowed; a failed save stays pending.
+                sink.flush_periodic()
+            closure_stats["closed"] = len(sink.closed_links) + len(sink.closures)
+            state.closed_verified = closure_stats["closed"]
 
         # Merge scraper-level failures with any append-persistence failures the
         # source-result callback recorded; preserve order, no duplicates.
@@ -1756,18 +1753,22 @@ def _run_impl(
             # Backlog wave: never-enriched pre-existing rows, lifted from the
             # run-start snapshot and hydrated from the sidecar. Enriched with
             # ONLY the fit budget the new-row waves left. Kept off sink.rows so
-            # jobs.csv order and new_jobs stay new-rows-only; landed in place
-            # at flush via _apply_folded_updates.
+            # new_jobs stays new-rows-only.
             from daily_driver.plugins.job_search.scraper.enrichment.detail import (
                 needs_description_fetch,
             )
             from daily_driver.plugins.job_search.scraper.models import EnrichedJob
 
-            backlog_scoreable: list[EnrichedJob] = []
-            for raw_row in sink.preexisting_rows:
+            backlog_scoreable: list[tuple[int, EnrichedJob]] = []
+            for position, raw_row in enumerate(sink.preexisting_rows):
                 # Raw-cell gate first: the enriched majority of a mature
                 # jobs.csv never pays a model lift.
                 if (raw_row.get("Date Enriched") or "").strip():
+                    continue
+                link = (raw_row.get("Link") or "").strip()
+                if link in sink.closed_links or link in sink.closures:
+                    # Not worth a score, and its Notes would replace the
+                    # closure annotation.
                     continue
                 job = EnrichedJob.from_csv_row(raw_row)
                 if job.status not in ENRICH_ELIGIBLE_STATUSES:
@@ -1791,7 +1792,7 @@ def _run_impl(
                     # phase heals the description, then fit/notes scores it.
                     backlog_no_desc += 1
                     continue
-                backlog_scoreable.append(job)
+                backlog_scoreable.append((position, job))
             folded_leftover_budget = max(
                 0, enrich_cfg.max_enrich_fit - len(fit_attempted_all)
             )
@@ -1800,13 +1801,11 @@ def _run_impl(
             # is otherwise unbudgeted, so this bounds its fetches to rows the
             # fit pass can actually score this run. Zero leftover (or zero
             # scoreable) skips the wave entirely.
-            folded_candidates = backlog_scoreable[:folded_leftover_budget]
+            selected = backlog_scoreable[:folded_leftover_budget]
+            folded_candidates = [job for _, job in selected]
             state.backlog_remaining = backlog_scoreable_total
             if folded_candidates:
-                # The SAME list object the wave mutates via slot replacement --
-                # flush_periodic reads sink.folded_rows, so a copy would lose
-                # mid-run progress (cf. backfill's sink.rows = jobs).
-                sink.folded_rows = folded_candidates
+                sink.fold(folded_candidates, [position for position, _ in selected])
                 folded_group = rp.group("Enriching backlog")
                 _, folded_stats = _enrich_wave(
                     plugin,

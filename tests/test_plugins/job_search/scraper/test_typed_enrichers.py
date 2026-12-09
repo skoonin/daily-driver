@@ -250,8 +250,8 @@ def test_fit_notes_call_is_a_text_task_on_the_context_provider(
     """The enrichment call is the fit_notes text task on the context's provider.
 
     A text task on claude runs the built-in text template, which passes
-    --safe-mode: no workspace customizations (CLAUDE.md, settings, hooks, MCP,
-    custom commands/agents) load for this narrow, structured-output call."""
+    --safe-mode: no customizations (CLAUDE.md, hooks, MCP, custom
+    commands/agents) load for this narrow, structured-output call."""
     ctx = ScrapeContext(
         plugin=JobSearchPlugin.model_validate({"enrichment": {"max_enrich_fit": 5}}),
         provider=default_provider(),

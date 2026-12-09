@@ -236,7 +236,7 @@ The AI runs many of these for you in a chat. You can also run them yourself:
 | Command | What it does |
 |---|---|
 | `status` | Shows totals, items with no update in 14 days, and recent changes |
-| `paths daily-plan` | Prints the path of today's plan file. Use `daily-notes` for the notes file. |
+| `paths daily-plan` | Prints the path of today's plan file. Use `daily-notes` for the notes file, and `daily-notes --previous` for the latest earlier one. |
 | `gather calendar` | Shows your macOS Calendar events |
 | `gather git` | Shows recent Git commits from your projects |
 | `gather sessions` | Lists your recent Claude Code and opencode sessions |

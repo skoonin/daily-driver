@@ -93,6 +93,20 @@ def daily_file(root: Path, day: date, kind: str) -> Path:
     return daily_dir(root, day) / f"{day.isoformat()}-{kind}.md"
 
 
+def previous_notes_file(root: Path, before: date) -> Path | None:
+    """The latest notes file dated earlier than ``before``, or None."""
+    found: list[tuple[date, Path]] = []
+    for path in root.glob("[0-9][0-9][0-9][0-9]/[0-9][0-9]/*-notes.md"):
+        try:
+            day = date.fromisoformat(path.name.removesuffix("-notes.md"))
+        except ValueError:
+            continue
+        # The equality check skips misfiled and non-canonical names.
+        if day < before and path == daily_file(root, day, "notes"):
+            found.append((day, path))
+    return max(found)[1] if found else None
+
+
 @dataclass
 class Workspace:
     root: Path
