@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shlex
 from pathlib import Path
 
 import pytest
@@ -386,3 +387,46 @@ def test_init_force_still_regenerates(
 
     assert args_seen[0].get("ignore_drift") is True
     assert args_seen[0].get("force_overwrite") is True
+
+
+def test_init_keeps_a_readme_it_did_not_write(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    readme = tmp_path / "README.md"
+    readme.write_text("# My project\n", encoding="utf-8")
+
+    assert run(_args(str(tmp_path))) == 0
+
+    assert readme.read_text(encoding="utf-8") == "# My project\n"
+    captured = capsys.readouterr()
+    assert "README.md" in captured.out + captured.err
+
+
+def test_regenerate_without_a_manifest_keeps_an_edited_readme(tmp_path: Path) -> None:
+    from daily_driver.core.generate import generate
+    from daily_driver.core.workspace import Workspace
+
+    assert run(_args(str(tmp_path))) == 0
+    (tmp_path / ".daily-driver" / "manifest.json").unlink()
+    readme = tmp_path / "README.md"
+    readme.write_text("edited after a clone\n", encoding="utf-8")
+
+    generate(Workspace.discover_or_fail(override=tmp_path), ignore_drift=True)
+
+    assert readme.read_text(encoding="utf-8") == "edited after a clone\n"
+
+
+def test_init_kept_readme_advice_does_not_wipe_other_edits(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """`doctor --reset` would also discard edited managed files."""
+    (tmp_path / "README.md").write_text("mine\n", encoding="utf-8")
+
+    run(_args(str(tmp_path)))
+
+    output = " ".join((capsys.readouterr().err + caplog.text).split())
+    advice = f"daily-driver --workspace {shlex.quote(str(tmp_path.resolve()))}"
+    assert f"delete it and run `{advice} doctor --fix`" in output
+    assert "--reset" not in output

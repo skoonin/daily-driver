@@ -88,6 +88,19 @@ def save_misses(csv_path: Path, store: dict[str, int]) -> None:
         raise
 
 
+def closed_cells(row: dict[str, str], closed_on: str) -> dict[str, str] | None:
+    """The cells closing ``row`` writes, or None when it is no longer closable."""
+    if normalize_status(row.get("Status") or "") not in _CLOSABLE_STATUSES:
+        return None
+    notes = (row.get("Notes") or "").strip()
+    suffix = f"[closed: board-diff {closed_on}]"
+    return {
+        "Status": "closed",
+        "Date Closed": closed_on,
+        "Notes": f"{notes} | {suffix}" if notes else suffix,
+    }
+
+
 def decide_closures(
     rows: list[dict[str, str]],
     enumerations: dict[str, set[str]],
@@ -112,7 +125,8 @@ def decide_closures(
         listing = enumerations.get(source_label)
         if listing is None:
             continue  # board not (successfully) enumerated this run
-        if normalize_status(row.get("Status") or "") not in _CLOSABLE_STATUSES:
+        cells = closed_cells(row, today_iso)
+        if cells is None:
             continue
         url = (row.get("Link") or "").strip()
         if not url:
@@ -134,13 +148,7 @@ def decide_closures(
             )
             continue
         updated.pop(url, None)
-        notes = (row.get("Notes") or "").strip()
-        suffix = f"[closed: board-diff {today_iso}]"
-        closures[url] = {
-            "Status": "closed",
-            "Date Closed": today_iso,
-            "Notes": f"{notes} | {suffix}" if notes else suffix,
-        }
+        closures[url] = cells
         log.warning(
             "Verified closed (board-diff, %d consecutive misses): %s -- %s %s",
             MISS_THRESHOLD,
@@ -154,6 +162,7 @@ def decide_closures(
 
 __all__ = [
     "MISS_THRESHOLD",
+    "closed_cells",
     "decide_closures",
     "load_misses",
     "misses_path",

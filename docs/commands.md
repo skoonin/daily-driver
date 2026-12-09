@@ -94,7 +94,7 @@ Capitals are used where a lowercase letter is already taken on the same subparse
 
 ### `init [PATH] [-f | --force] [--job-search]`
 
-Scaffolds a workspace. Idempotent: re-running on the same path fills any missing artifacts and exits 0 with a `Created: ... ; Skipped: ...` summary. Static files (`context.md`, `voice-profile.md`, `.gitignore`) are only written if missing; `--force` does not overwrite them.
+Scaffolds a workspace. Idempotent: re-running on the same path fills any missing artifacts and exits 0 with a `Created: ... ; Skipped: ...` summary. Static files (`context.md`, `voice-profile.md`, `.gitignore`) are only written if missing; `--force` does not overwrite them. A `README.md` that is already in the folder and that Daily Driver did not write is kept, and `init` says so; `--force` overwrites it.
 
 - Managed files — `.claude/commands/daily-driver/`, `.claude/agents/daily-driver/`, and `.opencode/commands/daily-driver/` are generated on the first run, and again when the package version or the switched-on plugins change. Otherwise `init` reports `Generated: unchanged`. Without `--force`, regeneration follows the [`doctor --fix`](#doctor---fix----reset--j----json) rules.
 - `--force` — overwrites `.dd-config.yaml` with a fresh default and rewrites the managed files. Your edits to shipped files and any file you added in the managed directories are lost. The previous config is kept as `.dd-config.yaml.bak` only while `init` runs, and is restored if `init` fails. Copy any settings you want to keep first.
@@ -303,7 +303,7 @@ Runs enabled scrapers, appends new rows to `jobs.csv`, and enriches missing fiel
 
 The run also **verifies closure** for board-backed sources (Greenhouse, Ashby, Lever, Workable, Workday): their scrapes return each company's complete listing, so a stored job absent from a successfully-fetched listing on two consecutive runs is marked `Status: closed` + `Date Closed` (the diff uses the raw pre-role-filter listing; failed, partial, or config-removed boards close nothing; only untriaged `found`/`pending` rows are touched). Closed rows are archived by `jobs prune` and re-surface loudly as `Reopened` if they ever re-appear. Miss counts persist in `board-diff-misses.json`.
 
-After the new rows are enriched, the run also picks up the **backlog**: pre-existing rows that have never been enriched (empty `Date Enriched`, status `found`/`pending`) are scored in place using their cached description from `descriptions.jsonl`, fetching a missing description from the job board first when the board serves one. New rows get fit-budget priority; the backlog consumes whatever `max_enrich_fit` budget remains, and the summary reports `Backlog: N scored, M remaining` (remaining rows are picked up by the next run or `jobs backfill`). A backlog row with no cached description whose board can't serve one (LinkedIn legacy rows, Apple) is reported as `awaiting description` and left alone — a later scrape that re-sights the job heals its description, after which it scores normally. Backlog rows keep their position in `jobs.csv` and are not counted in `new_jobs`; the manifest reports them under `backlog_enriched` / `backlog_remaining`.
+After the new rows are enriched, the run also picks up the **backlog**: pre-existing rows that have never been enriched (empty `Date Enriched`, status `found`/`pending`; `jobs run` treats any non-blank `Date Enriched`, readable or not, as already enriched) are scored in place using their cached description from `descriptions.jsonl`, fetching a missing description from the job board first when the board serves one. New rows get fit-budget priority; the backlog consumes whatever `max_enrich_fit` budget remains, and the summary reports `Backlog: N scored, M remaining` (remaining rows are picked up by the next run or `jobs backfill`). A backlog row with no cached description whose board can't serve one (LinkedIn legacy rows, Apple) is reported as `awaiting description` and left alone — a later scrape that re-sights the job heals its description, after which it scores normally. Backlog rows keep their position in `jobs.csv` and are not counted in `new_jobs`; the manifest reports them under `backlog_enriched` / `backlog_remaining`.
 
 - `--dry-run` — print matches without writing.
 - `--no-enrich` — append scraped rows but skip enrichment (detail pages and fit/notes), including the backlog pass. Fast and cheap; descriptions captured at scrape are still saved, so a later plain `jobs run` (or `jobs backfill`) finishes those rows.
@@ -314,6 +314,8 @@ After the new rows are enriched, the run also picks up the **backlog**: pre-exis
 - `.data.saturated_queries` — queries that returned their full result cap, meaning the window held more matches than the run saw. Each entry carries `source`, `query`, `returned`, `requested`, and `kind` (`cap` = the configured per-query cap truncated the results — raise `scraper.max_results` or split the term; `plateau` = LinkedIn's ~100-per-IP rate-limit wall stopped a larger request). Also covers a Workday board that exhausts the page ceiling and an Apple search whose scroll cap kept yielding new rows. The run summary prints a `Saturated` warning line per affected source, so incomplete coverage is never silent.
 - **No description, no score.** A row with no obtainable description (e.g. a signup-walled LinkedIn posting) is left un-scored — blank Fit and blank Notes — rather than guessed at, and the count is called out in the run summary. When the board serves descriptions on its job pages (Workable, Workday, and other JSON-LD boards), the next `jobs run` or `jobs backfill` fetches the missing description and scores the row. When it doesn't (a signup-walled LinkedIn posting, Apple), delete the row from `jobs.csv`; the next `jobs run` re-scrapes it fresh.
 - **An enabled board source with nothing to scrape logs a warning and moves on**, rather than failing the run: a Greenhouse/Ashby/Lever source with no boards pinned in config and an empty (or never-run) `discover-boards` cache scrapes zero boards for that platform this run. `daily-driver doctor` reports the same gap as a WARNING (`Job boards`) with a `daily-driver jobs discover-boards` fix hint.
+
+**Editing `jobs.csv` while it runs.** You can edit the file during `jobs run` and `jobs backfill`. A save changes only the cells the program has a new value for, and a cell you edited in the meantime keeps your text. All other cells, including user-added columns and dates the program cannot read, stay as typed. A row you delete stays deleted. A save may move your columns: the program writes its own column order and puts added columns last. If `jobs.csv` is missing when the program saves, the save fails instead of creating a partial file. The program finds a row by its `Link` (or company and role when `Link` is blank; rows that share a `Link` are told apart by company and role), so changing that value discards the pending results for the row. Write dates as `YYYY-MM-DD` (`Date Enriched` holds a timestamp that the program writes). A date that is not in ISO 8601 form, such as `12/3/2026`, is left as typed, treated as empty, and logged as a warning that names the row and column. If the file loses its `Link` column, for example after a save with semicolons, the save fails and the file is not changed. Save your editor's changes against the latest file: an editor that overwrites the whole file from an older copy still undoes the program's writes.
 
 **Resilience.** `jobs run` writes as it works, so an interrupt keeps what finished:
 
@@ -342,7 +344,7 @@ Re-enriches empty fields (Fit, Notes, Comp) on existing rows without scraping. S
 - A pre-mutation backup lands under `backups/` only when a write actually happens, so a no-op backfill (e.g. the model server is down) leaves `jobs.csv` untouched and writes no backup.
 - Ctrl-C or `SIGTERM` saves partial progress and names the backup (`130` / `143`).
 
-Unlike `jobs run`, backfill holds the jobs lock across its whole read -> enrich -> rewrite window — it rewrites from an in-memory snapshot, so dropping the lock mid-enrichment would let a concurrent run's appended rows be clobbered.
+Unlike `jobs run`, backfill holds the jobs lock across its whole read -> enrich -> rewrite window, so no other `jobs` command writes the file meanwhile. Hand edits made during a backfill are kept, as described under `jobs run`.
 
 ### `jobs promote URL-OR-COMPANY [-n|--dry-run]`
 
@@ -454,9 +456,11 @@ Writes today's plan time blocks into a local macOS Calendar so the day's agenda 
 
 ## Scripting helpers
 
-### `paths <kind> [--date YYYY-MM-DD] [--json]`
+### `paths <kind> [--date YYYY-MM-DD] [--previous] [--json]`
 
 Prints a resolved workspace path. Kinds: `root` (the workspace folder), `state`, `ephemeral`, `tracker`, `daily`, `daily-plan`, `daily-notes`, `daily-state`. `--json` emits all paths at once, including the `tracker` key (`tracker.yaml`).
+
+`paths daily-notes --previous` prints the latest notes file dated before `--date` (default today), however old it is. `day-start` uses it to carry work forward. When there is none, it prints nothing to standard output and exits 0. `--previous` is a usage error with any other kind or with `--json`.
 
 ### `gather {calendar,git,sessions} [--since|--until|--json]`
 

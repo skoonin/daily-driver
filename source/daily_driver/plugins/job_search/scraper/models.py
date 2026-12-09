@@ -78,8 +78,8 @@ def parse_fit(value: Any) -> int | None:
     """Coerce a stored fit cell to a bare int, or None when unparseable.
 
     The Fit column holds a bare integer (the ratified contract). Readers stay
-    tolerant of legacy ``"7/10"`` cells by parsing the leading integer, so old
-    rows normalize on the next backfill rewrite.
+    tolerant of legacy ``"7/10"`` cells by parsing the leading integer; a
+    rewrite leaves such a cell as typed unless the Fit value itself changes.
     """
     if isinstance(value, bool):
         return None
@@ -412,45 +412,77 @@ class EnrichedJob(BaseModel):
 
     @classmethod
     def from_csv_row(cls, row: dict[str, str]) -> EnrichedJob:
-        def _opt_date(s: str) -> dt.date | None:
-            s = (s or "").strip()
-            return dt.date.fromisoformat(s) if s else None
+        """Lift one hand-editable jobs.csv row, never raising on a bad cell.
 
-        def _opt_dt(s: str) -> dt.datetime | None:
-            s = (s or "").strip()
-            if not s:
+        A row shorter than the header, or a date that is not ISO 8601, reads as
+        empty with a warning. Date formats are never guessed: ``12/3/2026`` is
+        ambiguous.
+        """
+
+        # DictReader gives None for the cells a short row lacks.
+        def _cell(column: str) -> str:
+            return row.get(column) or ""
+
+        label = f"{_cell('Company') or '(no company)'} {_cell('Link') or '(no link)'}"
+        missing = [column for column, value in row.items() if value is None]
+        if missing:
+            log.warning(
+                "jobs.csv row %s has no cell for: %s", label, ", ".join(missing)
+            )
+
+        def _unreadable(column: str) -> None:
+            log.warning(
+                "ignoring unreadable %s %r for %s (expected YYYY-MM-DD)",
+                column,
+                _cell(column),
+                label,
+            )
+
+        def _opt_date(column: str) -> dt.date | None:
+            text = _cell(column).strip()
+            if not text:
                 return None
-            parsed = dt.datetime.fromisoformat(s)
+            try:
+                return dt.date.fromisoformat(text)
+            except ValueError:
+                _unreadable(column)
+                return None
+
+        def _opt_dt(column: str) -> dt.datetime | None:
+            text = _cell(column).strip()
+            if not text:
+                return None
+            try:
+                parsed = dt.datetime.fromisoformat(text)
+            except ValueError:
+                _unreadable(column)
+                return None
             # A hand-edited naive value compares against the (aware) cooldown
             # cutoff; treat it as UTC so the comparison never raises.
             if parsed.tzinfo is None:
                 parsed = parsed.replace(tzinfo=dt.timezone.utc)
             return parsed
 
-        source = row.get("Source", "").strip() or "unknown"
+        source = _cell("Source").strip() or "unknown"
         canonical, board = split_source(source)
         return cls(
             # The validator normalizes spelling (e.g. `ruled_out` -> `ruled-out`).
             # A blank/missing cell stays blank — never relabelled to a default.
-            status=row.get("Status", ""),
-            notes=row.get("Notes", ""),
-            company=row.get("Company", ""),
-            location=row.get("Location", ""),
-            # Old 14-column files lack a Remote column; .get default keeps the
-            # read tolerant (blank). Hand-entered strings pass through verbatim.
-            remote=row.get("Remote", ""),
-            role=row.get("Role", "") or "(unknown)",
-            fit=parse_fit_cell(
-                row.get("Fit", ""), company=row.get("Company", "") or "unknown"
-            ),
-            comp=row.get("Comp", ""),
-            date_found=_opt_date(row.get("Date Found", ""))
-            or dt.date.today(),  # noqa: DTZ011
-            date_applied=_opt_date(row.get("Date Applied", "")),
-            date_verified=_opt_date(row.get("Date Verified", "")),
-            date_closed=_opt_date(row.get("Date Closed", "")),
-            date_enriched=_opt_dt(row.get("Date Enriched", "")),
-            url=row.get("Link", ""),
+            status=_cell("Status"),
+            notes=_cell("Notes"),
+            company=_cell("Company"),
+            location=_cell("Location"),
+            # Hand-entered strings pass through verbatim.
+            remote=_cell("Remote"),
+            role=_cell("Role").strip() or "(unknown)",
+            fit=parse_fit_cell(_cell("Fit"), company=_cell("Company") or "unknown"),
+            comp=_cell("Comp"),
+            date_found=_opt_date("Date Found") or dt.date.today(),  # noqa: DTZ011
+            date_applied=_opt_date("Date Applied"),
+            date_verified=_opt_date("Date Verified"),
+            date_closed=_opt_date("Date Closed"),
+            date_enriched=_opt_dt("Date Enriched"),
+            url=_cell("Link"),
             source=source,
             source_canonical=canonical,
             source_board=board,

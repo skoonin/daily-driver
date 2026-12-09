@@ -13,7 +13,8 @@ File ownership boundaries — the full package-managed set generate() writes:
     refreshed, user-added top-level keys preserved)
   - the rendered contract root templates (ENTRIES, e.g. README.md) — manifest-guarded
 All other user files are sacred. Manifest-guarded files where the user changed the
-content (SHA-256 mismatch) are preserved unless force_overwrite=True.
+content (SHA-256 mismatch) are preserved unless force_overwrite=True. A contract
+root file with no manifest record is also preserved when it differs from the render.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ import importlib.resources
 import importlib.resources.abc
 import json
 import os
+import shlex
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
@@ -77,11 +79,13 @@ class GenerationResult:
 
     n_written counts all package-managed files written this run (commands,
     agents, and contract-entry templates such as README.md). n_preserved counts
-    files skipped because the SHA-256 manifest detected user edits.
+    files left as they are because they hold the user's content; kept_entries
+    names those among them that are contract-entry templates.
     """
 
     n_written: int
     n_preserved: int
+    kept_entries: tuple[str, ...] = ()
 
 
 def _atomic_write_text(dest: Path, content: str) -> None:
@@ -302,7 +306,7 @@ def generate(
         if all_written:
             _manifest.record(workspace.state_dir, workspace.root, all_written)
 
-        entry_paths = _render_contract_entries(
+        entry_paths, kept_entries = _render_contract_entries(
             workspace, force_overwrite=force_overwrite
         )
         if entry_paths:
@@ -317,7 +321,8 @@ def generate(
 
         return GenerationResult(
             n_written=n_copied + len(entry_paths),
-            n_preserved=n_preserved,
+            n_preserved=n_preserved + len(kept_entries),
+            kept_entries=tuple(kept_entries),
         )
 
 
@@ -368,15 +373,18 @@ def _render_contract_entries(
     workspace: Workspace,
     *,
     force_overwrite: bool,
-) -> list[Path]:
+) -> tuple[list[Path], list[str]]:
     """Render each ContractEntry template into the workspace root.
 
-    Returns the list of paths that were written (skipped files are excluded).
-    User-edited files are preserved unless force_overwrite=True.
+    Returns (written_paths, kept_names). Unless force_overwrite=True, a file is
+    kept when the user edited it, or when the manifest has no record of it and
+    it differs from the render: these names (e.g. README.md) are common enough
+    that the file may never have been ours.
     """
     import jinja2
 
     written: list[Path] = []
+    kept: list[str] = []
     for entry in ENTRIES:
         # Guard against traversal attacks in case ENTRIES ever gains dynamic sources.
         if "/" in entry.dst or entry.dst.startswith(".") or ".." in entry.dst:
@@ -388,15 +396,6 @@ def _render_contract_entries(
 
         dest = workspace.root / entry.dst
         rel = entry.dst
-
-        if not force_overwrite and _manifest.is_user_edited(
-            workspace.root, workspace.state_dir, rel
-        ):
-            _logger.warning(
-                "Preserving user-edited package-managed file: %s (use --reset to overwrite)",
-                rel,
-            )
-            continue
 
         try:
             tmpl_traversable = importlib.resources.files(
@@ -417,12 +416,30 @@ def _render_contract_entries(
             _logger.warning("Failed to render %s: %s — skipping", entry.src, exc)
             continue
 
+        if not force_overwrite and dest.exists():
+            if rel in _manifest.load(workspace.state_dir):
+                keep = _manifest.is_user_edited(
+                    workspace.root, workspace.state_dir, rel
+                )
+            else:
+                keep = dest.read_bytes() != rendered.encode("utf-8")
+            if keep:
+                _logger.warning(
+                    "Keeping your %s: it differs from what daily-driver would write "
+                    "(to replace it, delete it and run "
+                    "`daily-driver --workspace %s doctor --fix`)",
+                    rel,
+                    shlex.quote(str(workspace.root)),
+                )
+                kept.append(rel)
+                continue
+
         dest.parent.mkdir(parents=True, exist_ok=True)
         _atomic_write_text(dest, rendered)
         written.append(dest)
         _logger.info("Rendered %s -> %s", entry.src, rel)
 
-    return written
+    return written, kept
 
 
 def _render_settings(workspace: Workspace) -> None:

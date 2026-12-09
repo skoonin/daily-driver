@@ -17,6 +17,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 import requests
+import yaml
 
 from daily_driver.core.providers import Provider, ProviderConfig, builtin_providers
 from daily_driver.integrations import provider as provider_mod
@@ -76,6 +77,10 @@ def test_claude_builtin_text_template_argv() -> None:
         "-p",
         "--no-session-persistence",
         "--safe-mode",
+        # A text task reads untrusted text and needs no tools.
+        "--tools",
+        "",
+        "--strict-mcp-config",
         "--model",
         "haiku",
         "--system-prompt",
@@ -89,6 +94,12 @@ def test_claude_builtin_text_template_argv() -> None:
 _FAKE = """\
 import json, os, sys
 record = {"argv": sys.argv[1:], "cwd": os.getcwd(), "stdin": sys.stdin.read()}
+record["pwd"] = os.environ.get("PWD")
+record["files"] = {
+    os.path.relpath(os.path.join(top, name)): open(os.path.join(top, name)).read()
+    for top, _, names in os.walk(".opencode")
+    for name in names
+}
 log = os.environ.get("FAKE_LOG")
 if log:
     with open(log, "a") as fh:
@@ -525,3 +536,63 @@ def test_program_is_none_only_for_http() -> None:
     assert program(_provider(text=["mytool", ["--model", "{model}"]]).settings) == (
         "mytool"
     )
+
+
+# --- files for text runs ---------------------------------------------------
+
+
+def test_a_command_sees_its_own_folder_in_pwd(
+    fake_tool: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Some programs (opencode) take their folder from $PWD, not the process cwd.
+    # Run the script directly: a shell wrapper would reset $PWD itself.
+    monkeypatch.setenv("PWD", str(Path.cwd()))
+    command = [sys.executable, str(fake_tool.parent / "fake_tool.py")]
+    invoke(_provider(text=command), VOICE_UPDATE, "x")
+    invoke(_provider(agent=command), SUMMARY, "x", workspace=tmp_path)
+
+    for call in _calls(tmp_path):
+        assert Path(call["pwd"]).resolve() == Path(call["cwd"]).resolve()
+
+
+def test_text_files_exist_in_the_temp_dir_for_text_runs_only(
+    fake_tool: Path, tmp_path: Path
+) -> None:
+    provider = _provider(
+        text=[str(fake_tool)],
+        agent=[str(fake_tool)],
+        text_files={".opencode/agents/a.md": "rules\n"},
+    )
+
+    invoke(provider, VOICE_UPDATE, "x")
+    invoke(provider, SUMMARY, "x", workspace=tmp_path)
+
+    text_call, agent_call = _calls(tmp_path)
+    assert text_call["files"] == {".opencode/agents/a.md": "rules\n"}
+    assert agent_call["files"] == {}
+    assert not (tmp_path / ".opencode").exists()
+
+
+@pytest.mark.parametrize("path", ["/etc/x", "../x", "a/../../x"])
+def test_text_files_stay_inside_the_temp_dir(path: str) -> None:
+    with pytest.raises(ValueError):
+        _provider(text=["tool"], text_files={path: "x"})
+
+
+def test_builtin_opencode_text_runs_deny_every_tool() -> None:
+    config = builtin_providers()["opencode"]
+    assert config.text is not None
+    words = [
+        word
+        for part in config.text
+        for word in ([part] if isinstance(part, str) else part)
+    ]
+    agent = words[words.index("--agent") + 1]
+    definition = config.text_files[f".opencode/agents/{agent}.md"]
+
+    frontmatter = yaml.safe_load(definition.split("---")[1])
+
+    assert frontmatter["permissions"] == [
+        {"action": "*", "resource": "*", "effect": "deny"}
+    ]
+    assert "--auto" not in words

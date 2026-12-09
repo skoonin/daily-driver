@@ -24,7 +24,8 @@ ai:
 | `run` | none | Programs only. Template that starts an interactive session. |
 | `resume` | none | Programs only. Template that reopens a saved session. |
 | `agent` | none | Programs only. Template for agent tasks. The prompt goes in on standard input. The program runs in the workspace folder, and its standard output is the answer. |
-| `text` | none | Programs only. Template for text tasks. The prompt goes in on standard input. The program runs in an empty temporary folder, and its standard output is the answer. |
+| `text` | none | Programs only. Template for text tasks. The prompt goes in on standard input. The program runs in a temporary folder that holds only the `text_files`, and its standard output is the answer. |
+| `text_files` | `{}` | Programs only. Files that Daily Driver writes into the temporary folder before each `text` call, as `relative/path: content`. A path cannot be absolute or leave the folder. Never written for `agent` calls. Your value replaces the whole map, not single files. |
 | `cleanup` | none | Programs only. Template that runs after each `agent` or `text` call that made a session ID. A failure is logged and does not fail the call. |
 | `session_id` | none | Programs only. Format of the session identifiers (IDs) that Daily Driver makes, with one `{uuid}`, for example `"ses_{uuid}"`. Without it, Daily Driver makes no ID, and the `{session_id}` groups are dropped. |
 | `base_url` | none | Servers only. Address of the OpenAI-compatible server. A provider has `base_url` or templates, not both. |
@@ -90,6 +91,20 @@ The shipped `claude` provider has this `agent` template. The group drops `--mode
 agent: ["claude", "-p", "--no-session-persistence", ["--model", "{model}"], "--add-dir", "{workspace}"]
 ```
 
+For `agent` and `text` calls, Daily Driver sets the `PWD` environment variable to the folder the program runs in.
+
+### claude text tasks
+
+A text task gets all its data in the prompt, so the shipped `claude` provider gives it no tools. Its `text` template passes `--tools ""` and `--strict-mcp-config`. Agent tasks and interactive sessions are not affected. An entry that sets its own `text` template must keep both flags.
+
+### opencode text tasks
+
+A text task gets all its data in the prompt, so the shipped `opencode` provider denies it every tool. Its `text` template passes `--agent daily-driver-text`, and `text_files` defines that agent in the temporary folder. Agent tasks and interactive sessions are not affected.
+
+- opencode version 2 is required for the tool denial. Version 1 reads other permission settings, so do not rely on the denial there.
+- Your global opencode plugins, Model Context Protocol (MCP) servers, and instruction files still load for text tasks.
+- An entry that sets its own `text` template loses `--agent`, and with it the denial. This also applies to an entry with `parent_provider: opencode`. Keep `--agent daily-driver-text` in your template.
+
 ## Time limits
 
 A call to a provider gives up after the first of these that is set:
@@ -106,7 +121,8 @@ An interactive session has no time limit.
 
 Daily Driver checks `ai` and the plugin routes when it reads the config. A command stops and prints the problem. Examples:
 
-- A provider has both `base_url` and templates, or neither.
+- A provider has both `base_url` and templates, or neither. `session_id` and `text_files` cannot go with `base_url` either.
+- A `text_files` path is absolute or leaves the temporary folder.
 - A task name is not known.
 - Two providers run the same core task.
 - A task goes to a provider that lacks the setting its mode needs. For example, `summary` goes to `lmstudio`, which is a server and cannot run agent tasks.

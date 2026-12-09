@@ -65,13 +65,15 @@ daily-driver gather git
 
 ## 3. Review Carry-forward
 
-Resolve yesterday's notes path and Read it:
+Find the latest notes file from before today:
 
 ```bash
-daily-driver paths daily-notes --date $(date -v-1d +%Y-%m-%d)
+daily-driver paths daily-notes --previous
 ```
 
-Read the file at the printed path with the Read tool. If it does not exist, there is no carry-forward — proceed.
+Read the file at the printed path with the Read tool. If no path is printed, there is no carry-forward — proceed.
+
+The file may be several days old. Tell the user its date (from the file name), and check each item against the tracker (step 4) before you carry it forward: leave out or update what has been finished or changed since.
 
 Extract structured carry-forward items from the notes file. Items labeled `BLOCKED`, `STALE`, or `CARRY-OVER` should be surfaced:
 

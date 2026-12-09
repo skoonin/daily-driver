@@ -129,6 +129,7 @@ daily-driver/
 ├── paths
 │   ├── [kind: root|state|ephemeral|tracker|daily|daily-plan|daily-notes|daily-state]
 │   ├── -d, --date YYYY-MM-DD
+│   ├── --previous (daily-notes only)
 │   └── -j, --json
 ├── gather
 │   ├── calendar

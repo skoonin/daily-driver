@@ -304,7 +304,7 @@ Daily Driver manages five paths in your workspace: the `daily-driver` folders in
 | Path | `doctor --fix` and `init`, when they rewrite | `doctor --reset` and `init --force` |
 | --- | --- | --- |
 | `.claude/commands/daily-driver/`, `.claude/agents/daily-driver/`, and `.opencode/commands/daily-driver/` | Keep your edits to shipped files. Delete `.md` files you added. Delete a file that an older version shipped, unless you edited it. | Wipe the folders and write them again. You lose your edits and every file you added. |
-| `README.md` in the workspace folder | Keeps your edits. | Overwrites the file. |
+| `README.md` in the workspace folder | Keeps your edits. Also keeps a `README.md` that Daily Driver has no record of writing, unless it matches what Daily Driver would write, and prints a warning. | Overwrites the file. |
 | `.claude/settings.local.json` | Keeps top-level settings you added. Replaces the shipped `$schema`, `permissions`, `hooks`, and `metadata` settings, which removes allow rules that Claude Code saved. | The same. |
 | `.claude/commands/user/`, `.claude/agents/user/`, top-level `.claude/commands/*.md` and `.claude/agents/*.md`, and everything else | Never changed. | Never changed. |
 

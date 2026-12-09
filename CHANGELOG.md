@@ -6,6 +6,7 @@ User-visible changes per release, newest first; each entry links its PR. Granula
 
 ### Added
 
+- **`paths daily-notes --previous` prints the latest notes file before today, or before `--date`.** It prints nothing and exits 0 when there is none. (#300)
 - **`plan_style` chooses how `day-start` plans your day.** `schedule`, the default, keeps the time-blocked plan. `priorities` gives an ordered table with a reason for each item, and only real appointments get a time. `check-in` follows the same style. Set it at the top level of `.dd-config.yaml`, then run `daily-driver doctor --fix`. See [`plan_style`](docs/configuration.md#plan_style). (#299)
 - **`daily-driver gather sessions` lists your Claude Code and opencode sessions.** `day-start`, `day-end`, and `check-in` now use it instead of listing Claude Code transcript files, so opencode sessions show up too. (#293)
 - **Daily Driver's commands now work in opencode.** opencode does not read `.claude/commands/`, so typing `/` in an opencode session showed no Daily Driver commands. `init` and `doctor --fix` now also write them to `.opencode/commands/daily-driver/`: type `/daily-driver/day-start`, `/daily-driver/check-in`, and so on. `day-start`, `day-end`, and `check-in` include the `work-planner` agent's instructions. If your workspace is a git repository, add `.opencode/commands/daily-driver/` to its `.gitignore`; new workspaces have it. (#292)
@@ -25,7 +26,7 @@ User-visible changes per release, newest first; each entry links its PR. Granula
   - A new `voice-profile.md` tells you to run `daily-driver voice-update --from <file>`, not `/daily-driver:voice-update`.
 - **BREAKING: the `--agent` option of `day-start`, `day-end`, `check-in`, and `resume` is removed, and so is the `{agent}` placeholder of provider templates.** The commands carry the `work-planner` instructions, so no agent is loaded. A provider of your own whose template uses `{agent}` fails to load; remove that group from the template. (#294)
 - **BREAKING: the Claude Code hook that added the current time to each message is removed.** The `work-planner` instructions tell the AI to run `date` instead, in every harness. `doctor --fix` removes the hook from `.claude/settings.local.json`. Daily Driver no longer manages `.claude/hooks/`; you can delete `.claude/hooks/hook-current-time.sh`. (#294)
-- **BREAKING: several job search settings are renamed, merged, or removed.** A settings file that still has an old setting shows a warning that names the new one, and the old setting is ignored (#283):
+- **BREAKING: several job search settings are renamed, merged, or removed.** A settings file that still has an old setting shows a warning that names the new one, and the old setting is ignored. If you had turned searching or the job review off with one of them, it is on again, and so is a scheduled run you had turned off (#282, #283):
 
   | Old | New |
   | --- | --- |
@@ -113,9 +114,18 @@ User-visible changes per release, newest first; each entry links its PR. Granula
 
 ### Fixed
 
+- **A `jobs.csv` saved in an encoding other than UTF-8 now gives a clear error.** In `jobs run`, `backfill`, `verify`, `prune`, `promote`, and `doctor`, the message names the file and says to save it as UTF-8. A save in that encoding while `jobs run` is working counts as a failed save. (#300)
+- **A `jobs.csv` saved with another separator during `jobs run` is no longer overwritten.** The save fails and says to save the file as comma-separated. (#300)
+- **A failed backup is tried again before `jobs backfill` next writes `jobs.csv`.** Before, the next write went ahead with no backup. (#300)
+- **`claude` text tasks now have no tools.** Job reviews send Claude job descriptions from public sites, and `voice-update` sends your writing samples. Before, that call could still use tools, including any your permission settings allow without asking. An entry that sets its own `claude` `text` template must add `--tools ""` and `--strict-mcp-config` itself. (#300)
 - **`gather git` no longer fails on a repository with no commits or a broken `.git` file.** A repository with no commits now has no commits to show. A repository under `gather.git.search_paths` that git cannot read, such as the leftover folder of a removed worktree, shows a warning with git's message, and the other repositories are still read. Before, either one stopped `gather git`, so day-start, day-end, and check-in had no commits. This also works when your system language is not English. A `--repo` that git cannot read still stops `gather git`, now with git's message. (#291)
 - **Ctrl-C during job reviews can no longer freeze `jobs run` on Python 3.11 and 3.12.** When the interrupt arrived while the program was writing a log message, the parallel job reviews stopped forever and the run never ended. Ctrl-C now stops the reviews, keeps the finished results, and exits. (#284)
 - **A scheduled `jobs run` stopped during job reviews can no longer freeze on Python 3.11 and 3.12.** launchd stops a run with SIGTERM, which had the same problem as Ctrl-C. SIGTERM now stops the reviews the same way, keeps the finished results, and exits with code 143. (#285)
+- **Edits you make to `jobs.csv` while `jobs run` or `jobs backfill` is working are no longer overwritten.** A save now changes only the cells the program has a new value for, and a cell you edited keeps your text. This covers rows the run just added, your own columns, and notes or statuses set before a closed posting is marked. A row you delete stays deleted. `jobs backfill` also stops reformatting cells it did not change, such as a `7/10` Fit or a blank date. A posting that a run marks closed is no longer scored in the same run. A `jobs.csv` or archive saved without a final newline no longer has the next added row joined onto its last row. (#300)
+- **A date in another format or a short row in `jobs.csv` no longer stops `jobs backfill` or `jobs run`.** The cell is read as empty, a warning names the row and column, and your text stays in the file. Write dates as `YYYY-MM-DD`. (#300)
+- **`init` no longer replaces a `README.md` that it did not write.** The file is kept, and `init` and `doctor --fix` say so. This also keeps your edited `README.md` when `.daily-driver/manifest.json` is missing, for example after a clone. `init --force` and `doctor --reset` still overwrite it. (#300)
+- **`day-start` now carries work forward from your latest notes, not only yesterday's.** After a weekend or a break, it reads the last notes file you have, tells you its date, and checks the items against your list. If you edited `day-start.md`, `doctor --fix` keeps your version with the old step. (#300)
+- **opencode text tasks (`voice-update` and job reviews) can no longer use tools, and opencode now runs in the intended folder.** The tool denial needs opencode 2. Before, `opencode run` worked in whatever folder you started `daily-driver` from, with that folder's opencode settings, for text and agent tasks. If you set your own `text` template for opencode, add `--agent daily-driver-text` to it. (#300)
 
 ## [1.4.1] — 2026-10-21
 

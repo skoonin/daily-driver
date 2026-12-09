@@ -12,6 +12,7 @@ All failures normalize to `AIInvocationError`, and timeouts to its subclass
 from __future__ import annotations
 
 import functools
+import os
 import shutil
 import subprocess
 import tempfile
@@ -190,12 +191,14 @@ def invoke(
         return _run(
             provider.name, argv, prompt, cwd=workspace, timeout=limit, cleanup=cleanup
         )
-    # A text task needs no files; an empty directory keeps the program from
-    # picking up project files or settings from wherever it was started. A
-    # failure to remove that directory must not replace the answer.
+    # A text task needs no files of the user's; a fresh directory, holding only
+    # the provider's `text_files`, keeps the program from picking up project
+    # files or settings from wherever it was started. A failure to remove that
+    # directory must not replace the answer.
     with tempfile.TemporaryDirectory(
         prefix="daily-driver-", ignore_cleanup_errors=True
     ) as scratch:
+        _write_text_files(provider, Path(scratch))
         return _run(
             provider.name,
             argv,
@@ -204,6 +207,18 @@ def invoke(
             timeout=limit,
             cleanup=cleanup,
         )
+
+
+def _write_text_files(provider: Provider, folder: Path) -> None:
+    try:
+        for relative, content in provider.settings.text_files.items():
+            target = folder / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
+    except OSError as exc:
+        raise AIInvocationError(
+            f"{provider.name}: cannot write text_files: {exc}", provider=provider.name
+        ) from exc
 
 
 def _communicate(
@@ -236,6 +251,8 @@ def _run(
             stderr=subprocess.PIPE,
             text=True,
             cwd=cwd,
+            # Some programs take their folder from $PWD, which Popen leaves as ours.
+            env=None if cwd is None else {**os.environ, "PWD": str(cwd)},
         )
     except OSError as exc:
         raise _start_error(name, argv[0], exc, cwd=cwd) from exc

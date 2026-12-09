@@ -9,16 +9,20 @@ enrichment fills cells. Built and driven by :func:`runner._run_impl` and
 from __future__ import annotations
 
 import threading
+from collections import Counter
 from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from daily_driver.core.clock import today
 from daily_driver.core.locking import file_lock
 from daily_driver.core.logging import get_logger
+from daily_driver.core.statuses import normalize_status
 from daily_driver.plugins.job_search.config import JobSearchPlugin
 from daily_driver.plugins.job_search.jobs_lock import workspace_busy_notice
+from daily_driver.plugins.job_search.scraper.closure import closed_cells
 from daily_driver.plugins.job_search.scraper.models import (
     ENRICH_ELIGIBLE_STATUSES,
     comp_is_fillable,
@@ -39,16 +43,59 @@ if TYPE_CHECKING:
 log = get_logger(__name__)
 
 
-# Cells the enrichment waves may fill on a pre-existing (backlog) row. The
-# in-place write-back is restricted to these so a concurrent hand-edit to any
-# other cell (Status, Location, dates, ...) survives the run.
-_ENRICHMENT_OWNED_CELLS: tuple[str, ...] = (
-    "Fit",
-    "Comp",
-    "Notes",
-    "Remote",
-    "Date Enriched",
-)
+@dataclass
+class _TrackedRow:
+    """What the program last knew about one jobs.csv row.
+
+    Two baselines because the model normalizes what it reads (``7/10`` -> ``7``,
+    a blank Date Verified is filled): ``held`` answers "did the program change
+    this cell?", ``seen`` answers "did the user?".
+    """
+
+    seen: dict[str, str]  # file text as last read or written by the program
+    held: dict[str, str] = field(default_factory=dict)  # model cells at that time
+    jobs: list[EnrichedJob] | None = None  # list holding the live model, if any
+    index: int = 0
+    upgraded: bool = False  # counted once, even if its save is retried
+    reported_missing: bool = False
+
+
+def _cell_text(row: dict[str, str]) -> dict[str, str]:
+    # DictReader yields None cells for short rows and a None key for long ones.
+    return {column: value or "" for column, value in row.items() if column is not None}
+
+
+def _row_key(row: dict[str, str]) -> tuple[str, str, str]:
+    # A Link can be shared by several rows; Company and Role tell them apart.
+    return (
+        _csv_row_identity(row),
+        (row.get("Company") or "").strip(),
+        (row.get("Role") or "").strip(),
+    )
+
+
+def _record_unedited(on_disk: dict[str, str], seen: dict[str, str]) -> bool:
+    # A board upgrade replaces Source and Link together, so an edit to either
+    # blocks both.
+    return all(
+        (on_disk.get(column) or "") == seen.get(column, "")
+        for column in ("Source", "Link")
+    )
+
+
+def _merge_cells(
+    row: dict[str, str],
+    changes: dict[str, str],
+    on_disk: dict[str, str],
+    seen: dict[str, str] | None,
+) -> None:
+    """Apply the program's ``changes`` to ``row``, except where the user edited.
+
+    ``seen`` is None for a row the program has never tracked.
+    """
+    for column, value in changes.items():
+        if seen is None or (on_disk.get(column) or "") == seen.get(column, ""):
+            row[column] = value
 
 
 class _JobSink:
@@ -61,13 +108,11 @@ class _JobSink:
     known url/key sets PLUS rows appended earlier this run), drops url-less rows,
     location-filters, lifts survivors to ``EnrichedJob``, appends them to
     jobs.csv under the sentinel lock, and folds them into ``rows`` so a later
-    source (the Apple wave) dedups against them. ``flush`` rewrites the whole
-    file -- ``preexisting_rows`` (what was on disk before the run, carried
-    through verbatim) followed by ``rows`` -- through the one backfill rewrite
-    path so a mid-enrichment crash loses at most one flush window. All sink
-    methods run on the
-    coordinator thread; no internal locking beyond the per-call sentinel lock,
-    which is held only around each I/O burst — never across LLM calls.
+    source (the Apple wave) dedups against them. ``flush`` merges the cells the
+    program changed into the file as it is now, so a mid-enrichment crash loses
+    at most one flush window and hand edits survive. ``_rows_lock`` serializes
+    appends against flushes across threads; the sentinel lock is held only
+    around each I/O burst, never across LLM calls.
     """
 
     def __init__(
@@ -92,9 +137,9 @@ class _JobSink:
         self._descriptions = descriptions or {}
         self._descriptions_dirty = False
         # backfill holds the sentinel ``file_lock`` for its whole lifecycle (read
-        # -> enrich -> rewrite) so a concurrent run's appends can't slip into the
-        # window a backfill rewrite would clobber. flock is not reentrant across
-        # fds in one process, so the sink must NOT re-take it per flush in that
+        # -> enrich -> rewrite) so no other command writes the file meanwhile.
+        # flock is not reentrant across fds in one process, so the sink must NOT
+        # re-take it per flush in that
         # mode -- it would deadlock against the lock the caller already holds.
         self._external_lock_held = external_lock_held
         # Dedup state: seeded from jobs.csv + the archive table, then GROWN as
@@ -108,25 +153,21 @@ class _JobSink:
         self._known_urls = known_urls
         self._known_keys = known_keys
         self._plugin = plugin
-        # Rows that were already in jobs.csv before this run, as raw CSV dicts.
-        # ``flush`` rewrites the WHOLE file, so it must write these back first
-        # (field-for-field, re-serialized -- never lifted through EnrichedJob,
-        # so hand-edited cells round-trip untouched) or every pre-existing row
-        # would be wiped. The run path captures them under the same initial
-        # lock that seeds the dedup state; backfill leaves this empty (its
-        # ``rows`` holds the whole file).
+        # jobs.csv as the run found it, as raw CSV dicts. Drives backlog
+        # selection, closure and the re-sighting summary; flush writes from the
+        # file as it is now, never from this. Backfill leaves it empty and
+        # registers its rows through ``load_stored``.
         self.preexisting_rows: list[dict[str, str]] = list(preexisting_rows or [])
+        # The first len(preexisting_rows) entries stay aligned with it (``fold``).
+        self._tracked: list[_TrackedRow] = [
+            _TrackedRow(seen=_cell_text(row)) for row in self.preexisting_rows
+        ]
         # Rows this run re-saw in a scrape (the deduped "known" branch): identity
         # (_csv_row_identity-compatible -- stripped URL, else (company, role) key)
-        # -> the scraped job dict. Consumed once by ``_apply_rescan_updates`` in
-        # ``flush`` to refresh Date Verified and heal a missing description on the
-        # carried pre-existing row. Empty for backfill (it never scrapes).
+        # -> the scraped job dict. Every ``flush`` applies it through
+        # ``_apply_rescan_updates`` to refresh Date Verified and heal a missing
+        # description on the stored row. Empty for backfill (it never scrapes).
         self._reseen: dict[str, dict[str, Any]] = {}
-        # Pre-upgrade identities of THIS-RUN rows whose Source/Link the board
-        # preference replaced. flush must exclude the on-disk pre-upgrade row
-        # by its OLD identity too, or it would survive as a carried row beside
-        # the upgraded rewrite (a duplicate).
-        self._upgraded_identities: set[str] = set()
         # URLs that already carried a non-empty sidecar description at run start.
         # ``rescan_summary`` uses this to count how many re-sightings actually
         # HEAL a gap (fill-only) independently of when the persisting flush runs,
@@ -135,28 +176,11 @@ class _JobSink:
         self._original_desc_urls: set[str] = {
             url for url, text in self._descriptions.items() if (text or "").strip()
         }
-        # Master list every enricher mutates in place; also the flush source.
+        # Master list every enricher mutates in place; also a flush source.
         self.rows: list[EnrichedJob] = []
-        # Never-enriched backlog rows this run re-enriches in place. Kept OFF
-        # ``rows``: routing them there would append them at the bottom of
-        # jobs.csv (reorder) and inflate ``written``/new_jobs. Must be THE
-        # SAME list object the backlog wave mutates via slot replacement so
-        # flush_periodic observes in-flight results (cf. backfill's
-        # ``sink.rows = jobs``). Landed at flush by _apply_folded_updates:
-        # enrichment-owned cells only, position preserved.
+        # Never-enriched backlog rows this run re-enriches in place (see
+        # ``fold``). Kept off ``rows`` so they don't count as new jobs.
         self.folded_rows: list[EnrichedJob] = []
-        # Unknown / hand-added columns (e.g. a user's "Priority"), one dict per
-        # row in ``rows``, aligned POSITIONALLY and 1:1. Positional (not Link-
-        # keyed) carry-through is the only lossless identity: an empty-Link row
-        # keeps its own extras, and two rows sharing a Link keep their DISTINCT
-        # extras. The run path appends an empty dict per appended row (canonical-
-        # only); backfill preloads one per pre-existing row. Enrichment replaces
-        # row slots in place and never adds/drops rows, so this stays aligned.
-        self.row_extras: list[dict[str, str]] = []
-        # Ordered non-canonical column labels, appended after the canonical
-        # header on rewrite. Empty for the run path (scraped rows are canonical);
-        # set by backfill from the stored file's header so column ORDER is stable.
-        self.extra_columns: list[str] = []
         # Optional one-shot hook fired inside ``flush`` immediately before the
         # first ``atomic_write_rows``. backfill uses it to take the pre-mutation
         # backup LAZILY -- only when a write actually happens -- so a no-op
@@ -164,13 +188,10 @@ class _JobSink:
         # rewrites the file. ``_pre_write_done`` makes it fire exactly once.
         self.pre_write_hook: Callable[[], None] | None = None
         self._pre_write_done = False
-        # When set (backfill), ``flush`` reads the current file and SKIPS the
-        # write -- and so the lazy backup -- when the rendered rows are byte-for-
-        # byte identical to what is already on disk. This is the no-churn
-        # guarantee: a server-down / nothing-changed backfill must not rewrite
-        # the file or drop a backup. The run path leaves this False -- it always
-        # appends new rows, so its flush always has something to persist, and
-        # paying a per-flush full-file read+compare there would be wasted work.
+        # When set (backfill), ``flush`` SKIPS the write -- and so the lazy
+        # backup -- when the file already holds the merged rows, so a
+        # server-down / nothing-changed backfill leaves no churn. The run path
+        # leaves this False.
         self.skip_flush_if_unchanged = False
         # Serializes every disk-mutating section against every other one. An
         # append (extend rows + write the rows to disk) and a flush (snapshot +
@@ -198,10 +219,11 @@ class _JobSink:
         # the run summary and manifest -- a Source/Link rewrite on the durable
         # record must never be invisible to the user auditing jobs.csv.
         self.upgraded = 0
-        # Board-diff closures decided this run: row URL -> the cell updates
-        # (Status/Date Closed/Notes) the flush applies to the matching leading
-        # row in place. Populated after the scrape by the closure engine.
+        # Board-diff closures not yet saved: row URL -> the cells decided from
+        # the run-start row. Flush rechecks each against the current row, drops
+        # the ones no longer closable, and moves the saved ones to closed_links.
         self.closures: dict[str, dict[str, str]] = {}
+        self.closed_links: set[str] = set()
         self.pre_filter = 0  # new (deduped, url-bearing, pre-location) survivors
         self.loc_filtered = 0
         # Sticky: a periodic flush hit an OSError and the rows it would have
@@ -225,6 +247,11 @@ class _JobSink:
         # run on a slow peer. The non-blocking-first acquire keeps the notice
         # silent unless a flush genuinely contends with another command.
         return file_lock(self.lock_path, on_contention=workspace_busy_notice)
+
+    def _require_file(self) -> None:
+        """Raise when jobs.csv vanished: writing would replace it with a subset."""
+        if self._tracked and not self.csv_path.exists():
+            raise FileNotFoundError(f"{self.csv_path} is missing")
 
     def append_source(
         self, source_id: str, jobs: list[dict[str, Any]]
@@ -252,7 +279,11 @@ class _JobSink:
         taken inside, around the write only (lock order is always _rows_lock then
         file_lock, matching :meth:`flush`).
         """
-        from daily_driver.plugins.job_search.scraper.csv_io import append_jobs_typed
+        from daily_driver.plugins.job_search.scraper.context import ScraperError
+        from daily_driver.plugins.job_search.scraper.csv_io import (
+            append_jobs_typed,
+            read_header,
+        )
 
         with self._rows_lock:
             counts = self.funnel.setdefault(
@@ -355,11 +386,28 @@ class _JobSink:
                 # commit below -- so a write failure rolls back to nothing
                 # committed and the caller isolates the source.
                 with self._disk_lock():
-                    append_jobs_typed(self.csv_path, to_append, self.header)
-                self.rows.extend(to_append)
-                # Newly scraped rows carry only canonical columns; keep the
-                # extras list aligned 1:1 so a later flush merges by index.
-                self.row_extras.extend({} for _ in to_append)
+                    try:
+                        self._require_file()
+                        # The user may have reordered or added columns mid-run.
+                        header = read_header(self.csv_path) or self.header
+                        self._require_link_column(header)
+                    except OSError as exc:
+                        raise ScraperError(
+                            f"Cannot read {self.csv_path}: {exc}"
+                        ) from exc
+                    append_jobs_typed(self.csv_path, to_append, header)
+                for enriched_job in to_append:
+                    csv_row = enriched_job.to_csv_row()
+                    written = {column: csv_row.get(column, "") for column in header}
+                    self._tracked.append(
+                        _TrackedRow(
+                            seen=written,
+                            held=dict(written),
+                            jobs=self.rows,
+                            index=len(self.rows),
+                        )
+                    )
+                    self.rows.append(enriched_job)
             # Commit dedup state + funnel/totals only now that the rows are durable.
             self._known_urls.update(commit_urls)
             self._known_keys.update(commit_keys)
@@ -370,42 +418,129 @@ class _JobSink:
             self.pre_filter += new
             return dict(counts)
 
-    def _apply_rescan_updates(self, leading_rows: list[dict[str, str]]) -> None:
-        """Apply updates to rows we re-saw this run (deduped 'known' rows).
+    def load_stored(
+        self, jobs: list[EnrichedJob], stored_rows: list[dict[str, str]]
+    ) -> None:
+        """Adopt the whole file as ``rows`` (backfill), one job per stored row.
+
+        Call before enrichment mutates ``jobs``.
+        """
+        self.rows = jobs
+        for index, (job, stored) in enumerate(zip(jobs, stored_rows)):
+            held = job.to_csv_row()
+            # Backfill canonicalizes Status spelling, so measure it against the
+            # stored text rather than the already-normalized model.
+            held["Status"] = stored.get("Status") or ""
+            self._tracked.append(
+                _TrackedRow(
+                    seen=_cell_text(stored), held=held, jobs=self.rows, index=index
+                )
+            )
+
+    def fold(self, jobs: list[EnrichedJob], positions: list[int]) -> None:
+        """Track backlog jobs, each lifted from ``preexisting_rows[position]``.
+
+        Call before enrichment mutates ``jobs``, and pass THE SAME list the
+        wave mutates by slot replacement, so periodic flushes see its results.
+        """
+        self.folded_rows = jobs
+        for index, (job, position) in enumerate(zip(jobs, positions)):
+            tracked = self._tracked[position]
+            tracked.jobs, tracked.index, tracked.held = jobs, index, job.to_csv_row()
+
+    def _match_tracked(
+        self, disk_rows: list[dict[str, str]]
+    ) -> list[_TrackedRow | None]:
+        """Pair each on-disk row with what the program knows about it.
+
+        Rows match on Link, Company and Role, however the file is sorted; among
+        several such rows, the one with the most unchanged cells wins. A tracked
+        row the user deleted pairs with nothing, so it is never written back.
+        """
+        by_key: dict[tuple[str, str, str], list[_TrackedRow]] = {}
+        for tracked in self._tracked:
+            by_key.setdefault(_row_key(tracked.seen), []).append(tracked)
+        matches: list[_TrackedRow | None] = []
+        for row in disk_rows:
+            candidates = by_key.get(_row_key(row))
+            if not candidates:
+                matches.append(None)
+                continue
+            best = max(
+                range(len(candidates)),
+                key=lambda position: sum(
+                    value == (row.get(column) or "")
+                    for column, value in candidates[position].seen.items()
+                ),
+            )
+            matches.append(candidates.pop(best))
+        # A renamed Company or Role still matches when its Link is unambiguous.
+        tracked_counts = Counter(
+            _csv_row_identity(tracked.seen) for tracked in self._tracked
+        )
+        disk_counts = Counter(_csv_row_identity(row) for row in disk_rows)
+        unmatched = {
+            identity: tracked
+            for candidates in by_key.values()
+            for tracked in candidates
+            if tracked_counts[identity := _csv_row_identity(tracked.seen)] == 1
+        }
+        for position, row in enumerate(disk_rows):
+            identity = _csv_row_identity(row)
+            if matches[position] is None and disk_counts[identity] == 1:
+                matches[position] = unmatched.get(identity)
+        return matches
+
+    def _apply_rescan_updates(
+        self,
+        row: dict[str, str],
+        on_disk: dict[str, str],
+        tracked: _TrackedRow | None,
+    ) -> None:
+        """Apply updates to a row we re-saw this run (deduped 'known' rows).
 
         The single seam for on-rescan behavior -- add/remove actions here.
         Backfill never scrapes, so ``_reseen`` is empty and this is a no-op.
         """
-        if not self._reseen:
+        job = self._reseen_for(on_disk) if self._reseen else None
+        if job is None:
             return
-        stamp = today().isoformat()
-        for row in leading_rows:
-            job = self._reseen_for(row)
-            if job is None:
-                continue
-            # Before the description heal: the upgrade rewrites Link, and the
-            # heal must file the description under the URL the row ends up with.
-            self._maybe_upgrade_source(row, job)
-            # Freshness: a re-sighting is affirmative liveness evidence (drives
-            # stale detection / prune). Log only on an actual change so periodic
-            # + final flushes don't repeat the line for the same row.
-            if row.get("Date Verified") != stamp:
-                log.info(
-                    "Re-seen, Date Verified -> %s: %s", stamp, _csv_row_identity(row)
-                )
-                row["Date Verified"] = stamp
-            # Heal a missing sidecar description (Indeed etc. carry it only at
-            # scrape; the detail enricher is bot-walled). Fill-only; never
-            # overwrite an existing entry (a re-scrape may be truncated).
-            url = (row.get("Link") or "").strip()
-            if url:
-                desc = (job.get("description_text") or "").strip()
-                if desc and not self._descriptions.get(url, "").strip():
-                    self._descriptions[url] = desc
-                    self._descriptions_dirty = True
-                    log.info(
-                        "Healed missing description (%d chars): %s", len(desc), url
-                    )
+        seen = None if tracked is None else tracked.seen
+        proposed = dict(row)
+        # An untracked row may be one whose Link the user just changed.
+        if tracked is not None and _record_unedited(on_disk, tracked.seen):
+            if self._maybe_upgrade_source(proposed, job) and not tracked.upgraded:
+                tracked.upgraded = True
+                self.upgraded += 1
+        # Freshness: a re-sighting is affirmative liveness evidence (drives
+        # stale detection / prune).
+        proposed["Date Verified"] = today().isoformat()
+        changes = {
+            column: value
+            for column, value in proposed.items()
+            if value != row.get(column)
+        }
+        previous_verified = row.get("Date Verified")
+        _merge_cells(row, changes, on_disk, seen)
+        # Log only on an actual change so periodic + final flushes don't repeat
+        # the line for the same row.
+        if row.get("Date Verified") != previous_verified:
+            log.info(
+                "Re-seen, Date Verified -> %s: %s",
+                row["Date Verified"],
+                _csv_row_identity(row),
+            )
+        # Heal a missing sidecar description (Indeed etc. carry it only at
+        # scrape; the detail enricher is bot-walled). Fill-only; never
+        # overwrite an existing entry (a re-scrape may be truncated). Filed
+        # under the URL the row ends up with after any upgrade.
+        url = (row.get("Link") or "").strip()
+        if url:
+            desc = (job.get("description_text") or "").strip()
+            if desc and not self._descriptions.get(url, "").strip():
+                self._descriptions[url] = desc
+                self._descriptions_dirty = True
+                log.info("Healed missing description (%d chars): %s", len(desc), url)
 
     def _reseen_for(self, row: dict[str, str]) -> dict[str, Any] | None:
         """This run's best re-sighting for a stored row: Link slot vs key slot.
@@ -430,7 +565,7 @@ class _JobSink:
             return key_job
         return url_job
 
-    def _maybe_upgrade_source(self, row: dict[str, str], job: dict[str, Any]) -> None:
+    def _maybe_upgrade_source(self, row: dict[str, str], job: dict[str, Any]) -> bool:
         """Upgrade an aggregator row in place to the board record that re-sighted it.
 
         Board sources enumerate a company's complete listing: their hosted URL
@@ -442,13 +577,11 @@ class _JobSink:
         (the record behind a user's application never changes under them);
         board-to-board collisions keep first-wins; there is no downgrade path.
         """
-        from daily_driver.core.statuses import normalize_status
-
         target = _board_upgrade_target(row.get("Source") or "", job)
         if target is None:
-            return
+            return False
         if normalize_status(row.get("Status") or "") not in ENRICH_ELIGIBLE_STATUSES:
-            return
+            return False
         new_source, new_url = target
         log.info(
             "Upgraded to board record: %s -- %s (%s %s -> %s %s)",
@@ -465,20 +598,21 @@ class _JobSink:
         # (greenhouse/lever) the aggregator row never had.
         if comp_is_fillable(row.get("Comp") or "") and (job.get("comp") or "").strip():
             row["Comp"] = job["comp"]
-        self.upgraded += 1
+        return True
 
-    def _apply_run_row_upgrades(self) -> None:
+    def _apply_run_row_upgrades(self, upgradable: set[int]) -> None:
         """Apply the board-record upgrade to rows appended THIS run.
 
-        ``_apply_rescan_updates`` sees only carried (pre-run) rows; a fast
+        ``_apply_rescan_updates`` handles only rows from before the run; a fast
         aggregator source's row appended earlier this same run collides the
-        same way when the slow board walk reaches its twin, so it is upgraded
-        here in the in-memory list flush writes out. Caller holds _rows_lock.
+        same way when the slow board walk reaches its twin, so its model is
+        upgraded here. ``upgradable`` holds the ``rows`` indices still untriaged
+        in the file. Caller holds _rows_lock.
         """
         if not self._reseen:
             return
         for i, enriched in enumerate(self.rows):
-            if enriched.status not in ENRICH_ELIGIBLE_STATUSES:
+            if i not in upgradable:
                 continue
             key = dedup_key(enriched.company, enriched.role)
             job = self._reseen.get(key) if key else None
@@ -510,47 +644,34 @@ class _JobSink:
                 new_source,
                 new_url,
             )
-            self._upgraded_identities.add(_csv_row_identity(enriched.to_csv_row()))
             self.rows[i] = enriched.model_copy(update=updates)
             self.upgraded += 1
 
-    def _apply_folded_updates(self, leading_rows: list[dict[str, str]]) -> None:
-        """Land backlog-wave enrichment on the matching leading rows in place.
+    def _apply_closure(self, row: dict[str, str]) -> str | None:
+        """Close ``row`` if a pending closure still applies; return its URL.
 
-        Writes ONLY the enrichment-owned cells: leading_rows is a fresh disk
-        re-read, so a full-row overwrite from the run-start snapshot would
-        revert any concurrent hand-edit (e.g. a Status flip mid-run). Rows are
-        matched by identity and iterated row-side (like _apply_rescan_updates)
-        so duplicate-identity rows all update. A folded row whose identity
-        vanished from disk (concurrent prune) matches nothing -- its
-        enrichment is discarded, never resurrected.
+        Judged and annotated from the current row, so a status or note the user
+        set since the run started is respected.
         """
-        if not self.folded_rows:
-            return
-        by_identity: dict[str, dict[str, str]] = {}
-        for job in self.folded_rows:
-            csv_row = job.to_csv_row()
-            by_identity[_csv_row_identity(csv_row)] = csv_row
-        for row in leading_rows:
-            src = by_identity.get(_csv_row_identity(row))
-            if src is None:
-                continue
-            for cell in _ENRICHMENT_OWNED_CELLS:
-                row[cell] = src[cell]
+        url = (row.get("Link") or "").strip()
+        decided = self.closures.get(url)
+        if decided is None:
+            return None
+        cells = closed_cells(row, decided["Date Closed"])
+        if cells is None:
+            log.warning(
+                "Board-diff: not closing %s; its status is now %r",
+                url,
+                row.get("Status") or "",
+            )
+            return None
+        row.update(cells)
+        return url
 
-    def _apply_closure_updates(self, leading_rows: list[dict[str, str]]) -> None:
-        """Land board-diff closures on the matching leading rows in place.
-
-        Writes only Status / Date Closed / Notes, keyed by the row's Link, so
-        position, extras, and every other cell survive. A closed row later
-        leaves for the archive via prune (closed is a default prune status).
-        """
-        if not self.closures:
-            return
-        for row in leading_rows:
-            updates = self.closures.get((row.get("Link") or "").strip())
-            if updates:
-                row.update(updates)
+    def set_closures(self, closures: dict[str, dict[str, str]]) -> None:
+        # Locked: a flush on the overlap thread reassigns ``closures`` when done.
+        with self._rows_lock:
+            self.closures = closures
 
     def has_resightings(self) -> bool:
         """True when this run re-saw a known row.
@@ -588,29 +709,19 @@ class _JobSink:
         return still_visible, not_seen, healed
 
     def flush(self) -> None:
-        """Rewrite jobs.csv -- carried non-run rows then ``rows`` -- through the
-        one backfill rewrite path.
+        """Merge this run's changes into jobs.csv as it is on disk now.
 
-        Snapshot AND rewrite happen under one held ``_rows_lock`` + ``file_lock``
-        so the whole flush is atomic relative to an append (no interleave between
-        reading the rows and writing them out). The locks are held only for the
-        rewrite, never across the slow LLM calls that produced the updates, so a
-        concurrent prune/backfill is serialized but not starved.
+        The file is re-read on every flush and only cells the program changed
+        are written; a cell the user changed since the program last read or
+        wrote it keeps the user's text, and every other cell keeps its exact
+        text. Row order and deletions are the file's and user-added columns are
+        kept, but columns are written in ``header`` order, added ones last.
+        Baselines advance only after a successful write, so a failed flush is
+        retried in full by the next one.
 
-        On the run path the sentinel lock was released for the long scrape/enrich
-        phase, so the rows that existed at run start may have changed since. Each
-        flush therefore RE-READS the current on-disk rows under the held lock and
-        keeps the ones that are not this run's -- so a row a concurrent ``prune``
-        or hand-edit removed stays removed and a field edit this run did not make
-        survives -- then layers this run's enriched rows on top by identity (Link
-        URL, falling back to the ``(company, role)`` dedup key). backfill keeps the
-        sentinel lock for its whole lifecycle, so it replays its in-memory
-        ``preexisting_rows`` directly without a re-read.
-
-        Unknown / hand-added columns are carried through POSITIONALLY via
-        ``row_extras`` (aligned 1:1 with ``rows``), not keyed by Link: every row
-        keeps exactly ITS OWN extras even when its Link is blank or shared with
-        another row.
+        Read and write happen under one held ``_rows_lock`` + ``file_lock`` so
+        a flush is atomic relative to an append. The locks are held only for the
+        rewrite, never across the slow LLM calls that produced the updates.
 
         Raises ``OSError`` on a write failure -- the caller decides whether to
         degrade (periodic flush) or propagate (final flush). See
@@ -625,72 +736,61 @@ class _JobSink:
         )
 
         with self._rows_lock, self._disk_lock():
-            # Board-record upgrades for this run's own rows, BEFORE the
-            # snapshot, so the rewrite below carries the upgraded records.
-            self._apply_run_row_upgrades()
-            snapshot = list(self.rows)
-            extras_snapshot = list(self.row_extras)
-            out_header = self.header + self.extra_columns
-            if self._external_lock_held:
-                # backfill holds the sentinel lock for its whole lifecycle, so the
-                # ``preexisting_rows`` snapshot can't have gone stale under it.
-                leading_rows: list[dict[str, str]] = list(self.preexisting_rows)
-            else:
-                # run path: the sentinel lock was RELEASED for the minutes-long
-                # scrape/enrich phase, so the snapshot captured at run start may be
-                # stale -- a concurrent prune/hand-edit could have removed or
-                # changed rows since. Re-read the current on-disk rows under the
-                # held flush lock and keep every row that is NOT one of this run's
-                # rows. A row a concurrent writer removed stays removed; a field
-                # edit this run did not make survives; this run's enriched rows are
-                # layered on top below by append order. (The run's own appended
-                # rows are already on disk -- exclude them by identity so the
-                # in-memory enriched version wins instead of being duplicated.)
-                _, on_disk_rows = read_rows(self.csv_path)
-                run_identities = {
-                    ident
-                    for job in snapshot
-                    if (ident := _csv_row_identity(job.to_csv_row()))
+            self._require_file()
+            disk_header, disk_rows = read_rows(self.csv_path)
+            self._require_link_column(disk_header)
+            out_header = self.header + [
+                column for column in disk_header if column not in self.header
+            ]
+            matches = self._match_tracked(disk_rows)
+            self._report_missing(disk_rows, matches)
+            self._apply_run_row_upgrades(
+                {
+                    tracked.index
+                    for row, tracked in zip(disk_rows, matches)
+                    if tracked is not None
+                    and tracked.jobs is self.rows
+                    and _record_unedited(row, tracked.seen)
+                    and normalize_status(row.get("Status") or "")
+                    in ENRICH_ELIGIBLE_STATUSES
                 }
-                # An upgraded run row changed its Link mid-run: its on-disk
-                # pre-upgrade append must be excluded by the OLD identity too.
-                run_identities |= self._upgraded_identities
-                leading_rows = [
-                    row
-                    for row in on_disk_rows
-                    if _csv_row_identity(row) not in run_identities
-                ]
-            # Act on rows we re-saw this run BEFORE the no-churn comparison, so a
-            # re-seen-only run (Date Verified bumped, no new rows) is detected as
-            # changed and rewrites jobs.csv. Mutates ``leading_rows`` in place
-            # under the held ``_rows_lock``. Order IS load-bearing since the
-            # source-upgrade preference: folded updates match rows by identity
-            # (Link), so they must land before rescan rewrites Link on upgraded
-            # rows. Closures stay safe after either: they are decided from the
-            # pre-upgrade disk state, and an aggregator-sourced row matches no
-            # enumerated board, so no closure ever targets a Link the upgrade
-            # replaces.
-            self._apply_folded_updates(leading_rows)
-            self._apply_rescan_updates(leading_rows)
-            self._apply_closure_updates(leading_rows)
-            # Carried rows lead, field-for-field; this run's rows follow in append
-            # order, so the rewrite preserves the on-disk layout.
-            out_rows: list[dict[str, str]] = list(leading_rows)
-            for i, job in enumerate(snapshot):
-                csv_row = job.to_csv_row()
-                if i < len(extras_snapshot):
-                    csv_row.update(extras_snapshot[i])
-                out_rows.append(csv_row)
+            )
+            out_rows: list[dict[str, str]] = []
+            closed: set[str] = set()
+            for on_disk, tracked in zip(disk_rows, matches):
+                row = dict(on_disk)
+                if tracked is not None and tracked.jobs is not None:
+                    changes = {
+                        column: value
+                        for column, value in tracked.jobs[tracked.index]
+                        .to_csv_row()
+                        .items()
+                        if value != tracked.held.get(column, "")
+                    }
+                    if not _record_unedited(on_disk, tracked.seen):
+                        changes.pop("Source", None)
+                        changes.pop("Link", None)
+                    # A rescan can write board pay after this model was read
+                    # from a blank cell; the review's result must not replace it.
+                    if comp_is_fillable(
+                        tracked.held.get("Comp", "")
+                    ) and not comp_is_fillable(tracked.seen.get("Comp", "")):
+                        changes.pop("Comp", None)
+                    _merge_cells(row, changes, on_disk, tracked.seen)
+                if tracked is None or tracked.jobs is not self.rows:
+                    self._apply_rescan_updates(row, on_disk, tracked)
+                if url := self._apply_closure(row):
+                    closed.add(url)
+                out_rows.append(row)
+            self.closures = {url: self.closures[url] for url in closed}
             # Detail enrichment sets description_text via with_updates directly
             # on sink.rows / sink.folded_rows, never through append_source --
             # fold both lists' current descriptions in here so flush is the one
             # place that reliably observes every description, however it was
-            # filled (folded_rows carries the backlog wave's heals; its CSV
-            # cells land via _apply_folded_updates but description_text is not
-            # a CSV cell). Folded BEFORE the no-churn check: a description-only
+            # filled. Folded BEFORE the no-churn check: a description-only
             # heal (a fetch while every jobs.csv cell stays identical) must
             # still persist the sidecar below, or the fetch repeats every run.
-            for enriched_job in [*snapshot, *self.folded_rows]:
+            for enriched_job in [*self.rows, *self.folded_rows]:
                 if (
                     enriched_job.url
                     and enriched_job.description_text
@@ -702,24 +802,85 @@ class _JobSink:
             csv_unchanged = False
             if self.skip_flush_if_unchanged:
                 # No-churn: skip the write (and the lazy backup) when the file
-                # already holds exactly these rows. read_rows returns only the
-                # cells; compare against the same projection of out_rows.
-                cur_header, cur_rows = read_rows(self.csv_path)
+                # already holds exactly these rows.
                 projected = [
                     {c: row.get(c, "") for c in out_header} for row in out_rows
                 ]
-                csv_unchanged = cur_header == out_header and cur_rows == projected
+                csv_unchanged = disk_header == out_header and disk_rows == projected
             if not csv_unchanged:
                 # Fire the one-shot pre-write hook (backfill's lazy backup)
                 # BEFORE the write, inside the lock, so the backup snapshots the
                 # on-disk state that this write is about to replace.
                 if self.pre_write_hook is not None and not self._pre_write_done:
-                    self._pre_write_done = True
                     self.pre_write_hook()
+                    self._pre_write_done = True
                 atomic_write_rows(self.csv_path, out_header, out_rows)
+            self._advance_baselines(disk_rows, out_rows, matches)
+            self.closed_links |= closed
+            self.closures = {}
             if self._descriptions_dirty:
                 atomic_write_descriptions(self.csv_path, self._descriptions)
                 self._descriptions_dirty = False
+
+    def _require_link_column(self, header: list[str]) -> None:
+        # A re-save with another separator reads as one unknown column; writing
+        # against it would blank the new rows and scramble the stored ones.
+        if header and "Link" not in header:
+            raise OSError(
+                f"{self.csv_path} has no 'Link' column; save it as a "
+                "comma-separated file"
+            )
+
+    def _report_missing(
+        self,
+        disk_rows: list[dict[str, str]],
+        matches: list[_TrackedRow | None],
+    ) -> None:
+        """Warn about results and closures that have no row to land on."""
+        matched = {id(tracked) for tracked in matches if tracked is not None}
+        for tracked in self._tracked:
+            if tracked.jobs is None or tracked.reported_missing:
+                continue
+            if id(tracked) in matched:
+                continue
+            current = tracked.jobs[tracked.index].to_csv_row()
+            if any(
+                value != tracked.held.get(column, "")
+                for column, value in current.items()
+            ):
+                tracked.reported_missing = True
+                log.warning(
+                    "jobs.csv no longer has the row for %s %s; its new results "
+                    "are not saved",
+                    tracked.seen.get("Company", ""),
+                    tracked.seen.get("Link", ""),
+                )
+        links = {(row.get("Link") or "").strip() for row in disk_rows}
+        # Flush drops these closures, so each is reported once.
+        for url in self.closures.keys() - links:
+            log.warning("Board-diff: not closing %s; jobs.csv has no such row", url)
+
+    def _advance_baselines(
+        self,
+        disk_rows: list[dict[str, str]],
+        out_rows: list[dict[str, str]],
+        matches: list[_TrackedRow | None],
+    ) -> None:
+        """Record the cells just written as the program's own.
+
+        Cells the user won are left behind on purpose, so they keep winning.
+        """
+        for on_disk, row, tracked in zip(disk_rows, out_rows, matches):
+            if tracked is None:
+                continue
+            current = (
+                {} if tracked.jobs is None else tracked.jobs[tracked.index].to_csv_row()
+            )
+            for column, value in row.items():
+                if value != on_disk.get(column):
+                    tracked.seen[column] = value
+                    if column in current:
+                        tracked.held[column] = current[column]
 
     def mark_degraded(self, reason: str) -> None:
         """Record that this run's persistence did not proceed cleanly.

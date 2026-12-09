@@ -5,6 +5,8 @@ from __future__ import annotations
 import csv
 import os
 import shutil
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -90,6 +92,16 @@ def _make_backup(csv_path: Path) -> Path:
     return backup
 
 
+@contextmanager
+def _utf8_only(csv_path: Path) -> Iterator[None]:
+    # A spreadsheet can re-save in another encoding. Callers already treat
+    # OSError as "this file cannot be used"; UnicodeDecodeError is not one.
+    try:
+        yield
+    except UnicodeDecodeError as exc:
+        raise OSError(f"{csv_path} is not UTF-8; save it as UTF-8") from exc
+
+
 def read_rows(csv_path: Path) -> tuple[list[str], list[dict[str, str]]]:
     """Return (header_columns, row_dicts) for a jobs-shaped CSV.
 
@@ -98,11 +110,25 @@ def read_rows(csv_path: Path) -> tuple[list[str], list[dict[str, str]]]:
     """
     if not csv_path.exists():
         return [], []
-    with open(csv_path, newline="", encoding=JOBS_CSV_READ_ENCODING) as f:
+    with (
+        _utf8_only(csv_path),
+        open(csv_path, newline="", encoding=JOBS_CSV_READ_ENCODING) as f,
+    ):
         reader = csv.DictReader(f)
         header = list(reader.fieldnames or [])
         rows = [dict(r) for r in reader]
     return header, rows
+
+
+def read_header(csv_path: Path) -> list[str]:
+    """Return the header columns of a CSV; empty when the file is absent or empty."""
+    if not csv_path.exists():
+        return []
+    with (
+        _utf8_only(csv_path),
+        open(csv_path, newline="", encoding=JOBS_CSV_READ_ENCODING) as f,
+    ):
+        return next(csv.reader(f), [])
 
 
 def atomic_write_rows(
@@ -132,12 +158,26 @@ def atomic_write_rows(
         raise
 
 
+def _end_last_line(csv_path: Path) -> None:
+    """Terminate the last line, or an append would glue onto it.
+
+    Some editors save without a final newline.
+    """
+    if not csv_path.exists() or csv_path.stat().st_size == 0:
+        return
+    with open(csv_path, "rb+") as f:
+        f.seek(-1, os.SEEK_END)
+        if f.read(1) not in (b"\n", b"\r"):
+            f.write(b"\r\n")
+
+
 def append_rows(csv_path: Path, header: list[str], rows: list[dict[str, str]]) -> None:
     """Append row dicts to a CSV, writing the header first if the file is new."""
     if not rows:
         return
     csv_path.parent.mkdir(parents=True, exist_ok=True)
     fresh = not csv_path.exists()
+    _end_last_line(csv_path)
     with open(csv_path, "a", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(
             f, fieldnames=header, quoting=csv.QUOTE_MINIMAL, extrasaction="ignore"
@@ -181,7 +221,10 @@ def load_existing_jobs(csv_path: Path) -> tuple[set[str], set[str], list[str]]:
     if not csv_path.exists():
         return set(), set(), []
     try:
-        with open(csv_path, newline="", encoding=JOBS_CSV_READ_ENCODING) as f:
+        with (
+            _utf8_only(csv_path),
+            open(csv_path, newline="", encoding=JOBS_CSV_READ_ENCODING) as f,
+        ):
             reader = csv.reader(f)
             try:
                 header = next(reader)
@@ -239,7 +282,7 @@ def append_jobs_typed(
     line -- a tiny window, accepted here because this is the per-source/per-unit
     append path optimized for throughput. The whole-file rewrite path
     (:func:`atomic_write_rows`) is the atomic one (temp + fsync + os.replace) and
-    is used for every enrichment flush, so a later flush rewrites the file clean.
+    is used for every enrichment flush.
     """
     from daily_driver.plugins.job_search.scraper.context import ScraperError
 
@@ -250,6 +293,7 @@ def append_jobs_typed(
 
     written = 0
     try:
+        _end_last_line(csv_path)
         with open(csv_path, "a", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(
                 f, fieldnames=header, quoting=csv.QUOTE_MINIMAL, extrasaction="ignore"
